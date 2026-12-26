@@ -3,3 +3,50 @@ services:
     build: ./realtime
     ports:
       - "127.0.0.1:4312:4312"
+  database:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_USER: relay
+      POSTGRES_PASSWORD: ${RELAY_DB_PASSWORD:?Set RELAY_DB_PASSWORD in .env}
+      POSTGRES_INITDB_ARGS: "--locale=C --encoding=UTF8"
+    ports:
+      - "127.0.0.1:4313:5432"
+    volumes:
+      - relay-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U relay"]
+      interval: 5s
+      retries: 12
+  mailbox:
+    image: axllent/mailpit:v1.27
+    ports:
+      - "127.0.0.1:4314:8025"
+      - "127.0.0.1:4315:1025"
+  api:
+    profiles: [app]
+    build: ./api
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://database:5432/relay
+      RELAY_DB_PASSWORD: ${RELAY_DB_PASSWORD}
+      RELAY_CONTENT_KEY: ${RELAY_CONTENT_KEY}
+      RELAY_EVENTS: http://realtime:4312
+      SPRING_MAIL_HOST: mailbox
+      SPRING_MAIL_PORT: 1025
+    depends_on:
+      database:
+        condition: service_healthy
+      mailbox:
+        condition: service_started
+      realtime:
+        condition: service_started
+  web:
+    profiles: [app]
+    build: ./web
+    environment:
+      RELAY_SITE: ":80"
+    ports:
+      - "127.0.0.1:4310:80"
+    depends_on:
+      - api
+volumes:
+  relay-db:

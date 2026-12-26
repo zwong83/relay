@@ -1,64 +1,440 @@
 package app.relay;
 
-import java.util.UUID;
-import java.util.concurrent.Executors;
-import java.util.stream.IntStream;
-import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.web.server.ResponseStatusException;
-
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
-@SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:chat", "relay.events="})
+import com.fasterxml.jackson.databind.*;
+import jakarta.servlet.http.Cookie;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.stream.IntStream;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.mail.*;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+@SpringBootTest(
+    properties = {
+      "spring.datasource.url=jdbc:h2:mem:tests;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;LOCK_TIMEOUT=10000",
+      "RELAY_CONTENT_KEY=${random.uuid}",
+      "relay.events=",
+      "relay.password-denylist="
+    })
+@AutoConfigureMockMvc
 class ChatTest {
-    @Autowired Chat chat;
+  @Autowired MockMvc mvc;
+  @Autowired ObjectMapper json;
+  @Autowired Store s;
+  @Autowired Identity auth;
+  @Autowired Retention retention;
+  @MockitoBean MailSender sender;
+  static final String PASS = "Long test phrase mango blossom 9";
+  static final String A = "alf", B = "ben", C = "cam";
 
-    private Chat.ThreadView thread(String me, String peer) {
-        return chat.inbox(me).threads().stream().filter(t -> t.peer().equals(peer)).findFirst().orElseThrow();
+  @BeforeEach
+  void users() {
+    for (String table :
+        List.of(
+            "devices",
+            "tickets",
+            "trail",
+            "proofs",
+            "positions",
+            "posts",
+            "rooms",
+            "links",
+            "blocks",
+            "accounts")) s.update("delete from " + table);
+    String secret = auth.password(Map.of("password", PASS, "confirm", PASS));
+    for (String user : List.of(A, B, C)) {
+      s.update(
+          "insert into accounts(handle,email,secret,display_name,created,reviewer)"
+              + " values(?,?,?,?,?,?)",
+          user,
+          user + "@relay.test",
+          secret,
+          user,
+          s.now(),
+          user.equals(C));
+      device(user, user);
     }
+  }
 
-    @Test
-    void consentAndLossOfAccess() {
-        var msg = new Chat.Submission(UUID.randomUUID(), "hello");
-        chat.change("noah", "iris", "request");
-        assertThrows(ResponseStatusException.class, () -> chat.send("noah", "iris", msg));
-        assertThrows(ResponseStatusException.class, () -> chat.change("noah", "iris", "accept"));
-        chat.change("iris", "noah", "accept");
-        chat.send("noah", "iris", msg);
-        chat.change("iris", "noah", "block");
-        assertThrows(ResponseStatusException.class, () -> chat.change("noah", "iris", "request"));
-        chat.change("iris", "noah", "unblock");
-        assertThrows(ResponseStatusException.class, () -> chat.send("noah", "iris", new Chat.Submission(UUID.randomUUID(), "new")));
-        assertEquals(1, thread("iris", "noah").messages().size());
-    }
+  void device(String user, String token) {
+    s.update(
+        "insert into devices values(?,?,?,?,?,false)",
+        token,
+        user,
+        Store.hash(token),
+        "Browser",
+        s.now());
+  }
 
-    @Test
-    void concurrentRetryAndDeliberateRepeat() throws Exception {
-        var msg = new Chat.Submission(UUID.randomUUID(), "same");
-        int before = thread("alex", "maya").messages().size();
-        try (var pool = Executors.newFixedThreadPool(4)) {
-            var work = IntStream.range(0, 4).mapToObj(i -> pool.submit(() -> chat.send("alex", "maya", msg))).toList();
-            for (var future : work) future.get();
-        }
-        chat.send("alex", "maya", new Chat.Submission(UUID.randomUUID(), "same"));
-        var messages = thread("maya", "alex").messages();
-        assertEquals(before + 2, messages.size());
-        long latest = messages.getLast().id();
-        chat.read("maya", "alex", latest);
-        chat.read("maya", "alex", messages.getFirst().id());
-        assertEquals(latest, thread("maya", "alex").seen());
-        assertEquals(0, thread("alex", "maya").seen());
-        assertThrows(ResponseStatusException.class, () -> chat.read("leo", "alex", latest));
-    }
+  JsonNode api(String me, String path, Object input, int expected) throws Exception {
+    var request =
+        input == null
+            ? get("/api/" + path)
+            : post("/api/" + path)
+                .contentType("application/json")
+                .content(json.writeValueAsString(input));
+    var response =
+        mvc.perform(request.header("X-Relay", "1").cookie(new Cookie("relay_session", me)))
+            .andReturn()
+            .getResponse();
+    assertEquals(expected, response.getStatus(), path + " " + response.getContentAsString());
+    return json.readTree(response.getContentAsByteArray());
+  }
 
-    @Test
-    void graphemeBoundaries() {
-        String text = "👨‍👩‍👧‍👦".repeat(4000);
-        chat.send("leo", "alex", new Chat.Submission(UUID.randomUUID(), text));
-        for (String invalid : new String[]{"  ", text + "a"}) {
-            assertThrows(ResponseStatusException.class, () ->
-                chat.send("leo", "alex", new Chat.Submission(UUID.randomUUID(), invalid)));
-        }
+  JsonNode postAs(String me, String path, Object input) throws Exception {
+    return api(me, path, input, 200);
+  }
+
+  void connect() throws Exception {
+    postAs(A, "contacts/ben/request", Map.of());
+    postAs(B, "contacts/alf/accept", Map.of());
+  }
+
+  Map<String, String> message(String body) {
+    return Map.of("body", body, "requestId", UUID.randomUUID().toString());
+  }
+
+  @Test
+  void consentAndHistory() throws Exception {
+    String path = "threads/ben/messages";
+    var msg = message("hello");
+    api(A, path, msg, 409);
+    postAs(A, "contacts/ben/request", Map.of());
+    api(A, "contacts/ben/accept", Map.of(), 409);
+    connect();
+    postAs(A, path, msg);
+    postAs(B, "contacts/alf/block", Map.of());
+    api(A, "contacts/ben/request", Map.of(), 409);
+    postAs(B, "contacts/alf/unblock", Map.of());
+    api(A, path, message("new"), 409);
+    assertEquals(1, api(A, "inbox", null, 200).at("/threads/0/messages").size());
+    assertEquals(0, api(C, "inbox", null, 200).get("threads").size());
+    api(C, "threads/ben?before=100", null, 409);
+  }
+
+  @Test
+  void retryAndReadPositions() throws Exception {
+    connect();
+    var msg = message("same");
+    try (var pool = Executors.newFixedThreadPool(4)) {
+      var tasks =
+          IntStream.range(0, 4)
+              .mapToObj(i -> pool.submit(() -> postAs(A, "threads/ben/messages", msg)))
+              .toList();
+      for (var future : tasks) future.get();
     }
+    postAs(A, "threads/ben/messages", message("same"));
+    var history = api(B, "inbox", null, 200).at("/threads/0/messages");
+    assertEquals(2, history.size());
+    for (int i : List.of(1, 0)) postAs(B, "threads/alf/read/" + history.get(i).get("id"), Map.of());
+    assertEquals(0, api(B, "inbox", null, 200).at("/threads/0/unread").asInt());
+    assertEquals(0, api(A, "inbox", null, 200).at("/threads/0/seen").asLong());
+  }
+
+  @Test
+  void boundaries() throws Exception {
+    connect();
+    String text = "👨‍👩‍👧‍👦".repeat(4000);
+    postAs(A, "threads/ben/messages", message(text));
+    for (String bad : List.of("   ", text + "a")) api(A, "threads/ben/messages", message(bad), 409);
+    api(A, "account/profile", Map.of("name", "李".repeat(51)), 409);
+    postAs(A, "account/profile", Map.of("name", "李".repeat(50), "bio", "文".repeat(160)));
+    api(A, "contacts?handle=BE", null, 409);
+    assertFalse(api(A, "contacts?handle=BEN", null, 200).has("email"));
+  }
+
+  @Test
+  void credentialsAndRevocation() throws Exception {
+    api("forged", "inbox", null, 401);
+    mvc.perform(get("/api/inbox").header("X-Demo", A))
+        .andExpect(r -> assertEquals(403, r.getResponse().getStatus()));
+    for (int n = 0; n < 4; n++) device(A, "device" + n);
+    var creds = Map.of("login", "ALF", "password", PASS);
+    assertEquals(5, postAs("new", "auth/login", creds).get("devices").size());
+    api("new", "auth/login", Map.of("login", A, "password", PASS, "replace", "stale"), 409);
+    postAs("new", "auth/login", Map.of("login", A, "password", PASS, "replace", "device2"));
+    api("device2", "inbox", null, 401);
+    String email = "alf@relay.test";
+    var data = Map.of("email", email, "code", "proof", "password", PASS, "confirm", PASS);
+    s.update(
+        "insert into proofs values(?,?,?,?,?)",
+        Store.hash("proof"),
+        "Reset",
+        email,
+        "",
+        s.now() - 1);
+    api("new", "auth/reset", data, 409);
+    s.update("update proofs set expires=?", s.now() + 900000);
+    postAs("new", "auth/reset", data);
+    api("new", "auth/reset", data, 409);
+    api(A, "inbox", null, 401);
+    assertFalse(s.exists("devices where handle=?", A));
+  }
+
+  @Test
+  void deviceAndEmailChangesRequireProof() throws Exception {
+    String next = "new-address@relay.test";
+    var data = Map.of("email", next, "current", PASS, "code", "ok");
+    api(A, "account/email", data, 409);
+    s.update(
+        "insert into proofs values(?,?,?,?,?)",
+        Store.hash("ok"),
+        "Email",
+        next,
+        A,
+        s.now() + 900000);
+    api(B, "account/email", data, 409);
+    postAs(A, "account/email", data);
+    assertEquals(next, api(A, "inbox", null, 200).at("/self/email").asText());
+    api(A, "account/revoke", Map.of("id", B), 409);
+    api(B, "inbox", null, 200);
+    postAs(A, "account/revoke", Map.of("id", "all"));
+    api(A, "inbox", null, 401);
+  }
+
+  @Test
+  void expireDeclineAndRestore() throws Exception {
+    postAs(A, "contacts/ben/request", Map.of());
+    postAs(B, "contacts/alf/decline", Map.of());
+    api(A, "contacts/ben/request", Map.of(), 409);
+    s.update("update links set changed=?", s.now() - Store.DAY * 7);
+    postAs(A, "contacts/ben/request", Map.of());
+    s.update("update links set changed=?", s.now() - Store.DAY * 30);
+    api(B, "contacts/alf/accept", Map.of(), 409);
+    connect();
+    postAs(A, "account/delete", Map.of("current", PASS));
+    String address = "alf@relay.test";
+    s.update(
+        "insert into proofs values(?,?,?,?,?)",
+        Store.hash("restore"),
+        "Restore",
+        address,
+        "",
+        s.now() + 900000);
+    var proof = Map.of("email", address, "code", "restore");
+    postAs("guest", "auth/restore", proof);
+    api("guest", "auth/restore", proof, 409);
+    assertTrue(s.connected(A, B));
+    api(A, "inbox", null, 401);
+  }
+
+  @Test
+  void finalGroupPlaceIsExclusive() throws Exception {
+    connect();
+    postAs(A, "contacts/cam/request", Map.of());
+    postAs(C, "contacts/alf/accept", Map.of());
+    String id = postAs(A, "groups", Map.of("title", "Capacity")).get("id").asText();
+    String base = "groups/" + id + "/";
+    for (int i = 0; i < 98; i++) {
+      var name = "user" + i;
+      s.update(
+          "insert into accounts(handle,display_name,created) values(?,?,?)", name, name, s.now());
+      s.update("insert into participants(room,member_id,since_id) values(?,?,0)", id, name);
+    }
+    for (var peer : List.of(B, C)) postAs(A, base + "invite", Map.of("target", peer));
+    try (var pool = Executors.newFixedThreadPool(2)) {
+      var tasks =
+          List.of(B, C).stream()
+              .map(
+                  me ->
+                      pool.submit(
+                          () ->
+                              mvc.perform(
+                                      post("/api/" + base + "accept")
+                                          .header("X-Relay", "1")
+                                          .cookie(new Cookie("relay_session", me))
+                                          .contentType("application/json")
+                                          .content("{}"))
+                                  .andReturn()
+                                  .getResponse()
+                                  .getStatus()))
+              .toList();
+      var results = new TreeSet<Integer>();
+      for (var f : tasks) results.add(f.get());
+      assertEquals(Set.of(200, 409), results);
+    }
+    assertEquals(100, s.strings("select member_id from participants where room=?", id).size());
+  }
+
+  @Test
+  void capacityAndExpiry() throws Exception {
+    var ids = IntStream.range(0, 999).mapToObj(i -> new Object[] {"user" + i}).toList();
+    s.db.batchUpdate("insert into accounts(handle,display_name,created) values(?,'test',0)", ids);
+    s.db.batchUpdate("insert into links(a,b,state) values('alf',?,'connected')", ids);
+    connect();
+    postAs(C, "contacts/alf/request", Map.of());
+    api(A, "contacts/cam/accept", Map.of(), 409);
+    assertFalse(s.connected(A, C));
+    assertEquals(1000, s.strings("select b from links where a='alf' and state='connected'").size());
+  }
+
+  @Test
+  void privacyApprovalErasesOnlyTheClaimantsRecord() throws Exception {
+    connect();
+    postAs(A, "threads/ben/messages", message("erase this one"));
+    postAs(B, "threads/alf/messages", message("preserve"));
+    var records = s.rows("select * from posts order by id");
+    assertNotEquals("erase this one", records.getFirst().get("body"));
+    var receipt =
+        postAs(
+            A,
+            "support",
+            Map.of("kind", "Privacy", "current", PASS, "evidence", "remove my message"));
+    var ref = "support/" + receipt.get("ref").asText();
+    postAs(C, ref, Map.of("action", "claim"));
+    for (int i : List.of(1, 0)) {
+      api(
+          C,
+          ref,
+          Map.of(
+              "action",
+              "approve",
+              "verified",
+              "yes",
+              "message",
+              records.get(i).get("id").toString(),
+              "outcome",
+              "Removed as requested"),
+          i == 0 ? 200 : 409);
+    }
+    assertEquals(1, api(A, "inbox", null, 200).at("/threads/0/messages").size());
+    assertEquals("Removed as requested", api(A, "support", null, 200).at("/0/outcome").asText());
+  }
+
+  @Test
+  void groupAuthorityPeriodAndClosure() throws Exception {
+    connect();
+    String room = postAs(A, "groups", Map.of("title", "private")).get("id").asText();
+    String path = "groups/" + room + "/", thread = "threads/" + room;
+    postAs(A, thread + "/messages", message("before"));
+    postAs(A, path + "invite", Map.of("target", B));
+    api(B, thread + "?before=100", null, 409);
+    postAs(B, path + "accept", Map.of());
+    postAs(B, thread + "/messages", message("member"));
+    api(B, path + "close", Map.of(), 409);
+    api(A, path + "leave", Map.of(), 409);
+    postAs(A, path + "remove", Map.of("target", B));
+    api(B, thread + "/messages", message("late"), 409);
+    postAs(A, path + "invite", Map.of("target", B));
+    postAs(B, path + "accept", Map.of());
+    assertEquals(0, api(B, thread + "?before=99999", null, 200).size());
+    postAs(A, path + "offer", Map.of("target", B));
+    postAs(B, path + "take", Map.of());
+    api(A, path + "close", Map.of(), 409);
+    postAs(B, path + "close", Map.of());
+    api(A, thread + "/messages", message("late"), 409);
+    assertEquals(2, api(A, thread + "?before=99999", null, 200).size());
+    s.update("update rooms set closed=?", s.now() - 31 * Store.DAY);
+    retention.sweep();
+    api(A, thread + "?before=99999", null, 409);
+  }
+
+  @Test
+  void deletionAndTombstones() throws Exception {
+    connect();
+    postAs(A, "threads/ben/messages", message("retain"));
+    api(A, "account/delete", Map.of("current", "wrong"), 409);
+    postAs(A, "account/delete", Map.of("current", PASS));
+    api(A, "inbox", null, 401);
+    s.update("update accounts set deletion=? where handle=?", s.now() - 1, A);
+    retention.sweep();
+    assertFalse(s.exists("accounts where handle=?", A));
+    var history = api(B, "inbox", null, 200);
+    assertEquals("Deleted User", history.at("/threads/0/messages/0/name").asText());
+    assertFalse(history.toString().contains("alf"));
+  }
+
+  @Test
+  void manualSuccessionNeedsOutreachAndConsent() throws Exception {
+    connect();
+    var id = postAs(A, "groups", Map.of("title", "Recovery group")).get("id").asText();
+    postAs(A, "groups/" + id + "/invite", Map.of("target", B));
+    postAs(B, "groups/" + id + "/accept", Map.of());
+    var claim =
+        Map.of(
+            "kind", "Succession", "target", id, "evidence", "Owner unavailable", "consent", "yes");
+    api(C, "support", claim, 409);
+    String path = "support/" + postAs(B, "support", claim).get("ref").asText();
+    postAs(C, path, Map.of("action", "claim"));
+    var decision =
+        Map.of("action", "approve", "outcome", "Approved", "owner", A, "verified", "yes");
+    api(C, path, decision, 409);
+    postAs(C, path, Map.of("action", "contact-owner"));
+    postAs(C, path, decision);
+    assertTrue(s.exists("rooms where id=? and owner_id=?", id, B));
+  }
+
+  @Test
+  void lostEmailRequiresAccountProofAndAssignedReview() throws Exception {
+    String email = "replacement@relay.test";
+    var claim =
+        Map.of(
+            "kind",
+            "Recovery",
+            "current",
+            PASS,
+            "email",
+            email,
+            "code",
+            "proof",
+            "evidence",
+            "Signed in");
+    api(A, "support", claim, 409);
+    s.update(
+        "insert into proofs values(?,?,?,?,?)",
+        Store.hash("proof"),
+        "Recovery",
+        email,
+        A,
+        s.now() + 900000);
+    String path = "support/" + postAs(A, "support", claim).get("ref").asText();
+    postAs(C, path, Map.of("action", "claim"));
+    api(C, path, Map.of("action", "approve", "outcome", "No verification"), 409);
+    postAs(C, path, Map.of("action", "approve", "outcome", "Verified", "verified", "yes"));
+    api(A, "inbox", null, 401);
+    assertTrue(s.exists("accounts where handle=? and email=?", A, email));
+    org.mockito.Mockito.verify(sender)
+        .send(
+            org.mockito.ArgumentMatchers.argThat(
+                (SimpleMailMessage msg) ->
+                    msg.getTo()[0].equals("alf@relay.test") && !msg.getText().contains(email)));
+  }
+
+  @Test
+  void manualReviewAndSanctions() throws Exception {
+    var report =
+        postAs(
+            A,
+            "support",
+            Map.of("kind", "Report", "target", B, "category", "Threats", "evidence", "safety"));
+    String ref = report.get("ref").asText(), path = "support/" + ref;
+    api(B, path, null, 409);
+    api(C, path, null, 409);
+    postAs(C, path, Map.of("action", "claim"));
+    assertEquals("safety", api(C, path, null, 200).get("evidence").asText());
+    postAs(
+        C,
+        path,
+        Map.of(
+            "action",
+            "temporary",
+            "until",
+            String.valueOf(s.now() + 900000),
+            "outcome",
+            "Reviewed"));
+    api(B, "inbox", null, 401);
+    s.update("update accounts set suspended_until=0 where handle=?", B);
+    api(B, "inbox", null, 401);
+    postAs(C, path, Map.of("action", "close"));
+    s.update("update tickets set closed=?", s.now() - 181 * Store.DAY);
+    retention.sweep();
+    assertFalse(s.exists("tickets where ref=?", ref));
+  }
 }

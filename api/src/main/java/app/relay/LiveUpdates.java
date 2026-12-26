@@ -12,26 +12,44 @@ import org.springframework.transaction.event.TransactionalEventListener;
 // The live service receives opaque refresh topics only, never conversation content.
 @Component
 class LiveUpdates {
-    record Changed(String... handles) {}
-    private final String base;
-    private final ConcurrentHashMap<String, UUID> topics = new ConcurrentHashMap<>();
-    private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build();
+  record Changed(String... handles) {}
 
-    LiveUpdates(@Value("${relay.events}") String base) {
-        this.base = base;
-    }
+  record Revoked(String handle) {}
 
-    UUID topic(String handle) {
-        return topics.computeIfAbsent(handle, ignored -> UUID.randomUUID());
-    }
+  private final String base;
+  private final ConcurrentHashMap<String, UUID> topics = new ConcurrentHashMap<>();
+  private final HttpClient client =
+      HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build();
 
-    @TransactionalEventListener
-    public void committed(Changed event) {
-        if (base.isBlank()) return;
-        for (String handle : event.handles()) {
-            var request = HttpRequest.newBuilder(URI.create(base + "/refresh/" + topic(handle)))
-                .timeout(Duration.ofSeconds(2)).POST(HttpRequest.BodyPublishers.noBody()).build();
-            client.sendAsync(request, HttpResponse.BodyHandlers.discarding());
-        }
+  LiveUpdates(@Value("${relay.events}") String base) {
+    this.base = base;
+  }
+
+  UUID topic(String handle) {
+    return topics.computeIfAbsent(handle, ignored -> UUID.randomUUID());
+  }
+
+  @TransactionalEventListener
+  public void rotate(Revoked event) {
+    UUID previous = topics.remove(event.handle());
+    if (previous != null && !base.isBlank()) signal(previous);
+  }
+
+  @TransactionalEventListener
+  public void committed(Changed event) {
+    if (base.isBlank()) return;
+    for (String handle : event.handles()) {
+      UUID active = topics.get(handle);
+      if (active != null) signal(active);
     }
+  }
+
+  private void signal(UUID active) {
+    var request =
+        HttpRequest.newBuilder(URI.create(base + "/refresh/" + active))
+            .timeout(Duration.ofSeconds(2))
+            .POST(HttpRequest.BodyPublishers.noBody())
+            .build();
+    client.sendAsync(request, HttpResponse.BodyHandlers.discarding());
+  }
 }

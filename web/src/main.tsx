@@ -24,26 +24,48 @@ import {
 } from 'lucide-react'
 import '@fontsource-variable/inter'
 import './style.css'
-import { request, useInbox, unread, Rejected, type Profile, type Thread, type Send } from './api'
+import {
+  call,
+  useInbox,
+  unread,
+  Rejected,
+  when,
+  type Info,
+  type Inbox as InboxData,
+  type Thread,
+  type Send,
+  type Lookup,
+  type Message,
+} from './api'
+import { Access, Action, Field, Settings } from './account'
+import { Help, Restricted, Review } from './support'
+import { Settings2, LifeBuoy, ShieldCheck, Hash, Plus } from 'lucide-react'
 
-const byHandle: Record<string, Profile> = {}
 const clock = new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' })
 const day = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' })
 const date = (time: number) =>
   day.format(time) === day.format(Date.now()) ? 'Today' : day.format(time)
 const tail = (t: Thread) => t.messages.at(-1)
 
-function Avatar({ id }: { id: string }) {
+function Avatar({ name, image, group = false }: { name: string; image?: string; group?: boolean }) {
+  const color = ['maya', 'leo', 'iris', 'alex', 'sofia', 'noah'][name.charCodeAt(0) % 6]
   return (
-    <span aria-hidden="true" className={'avatar ' + id}>
-      {byHandle[id].name
-        .split(' ')
-        .map((w) => w[0])
-        .join('')}
+    <span aria-hidden="true" className={'avatar ' + color}>
+      {group ? (
+        <Hash />
+      ) : image ? (
+        <img alt="" src={image} />
+      ) : (
+        name
+          .trim()
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((x) => Array.from(x)[0])
+          .join('')
+      )}
     </span>
   )
 }
-
 function Modal({
   title,
   close,
@@ -84,7 +106,36 @@ function Conversation({
   details: () => void
 }) {
   const { peer, messages, state } = thread
-  const key = 'relay.draft.' + me + '.' + peer
+  const key = 'relay.draft.' + JSON.stringify([me, peer, thread.period_id])
+  const [history, extend] = useState<Message[]>([])
+  const previousPage = useRef(messages)
+  useEffect(() => {
+    const earlier = previousPage.current
+    previousPage.current = messages
+    if (messages.length === 50 && earlier.length && earlier[0].id < messages[0].id) {
+      extend((items) => [...items, ...earlier.filter((m) => m.id < messages[0].id)])
+    }
+  }, [messages])
+  const [loading, setLoading] = useState(false)
+  const [end, atEnd] = useState(false)
+  const combined = [...history.filter((m) => m.id < (messages[0]?.id ?? 0)), ...messages]
+  async function older() {
+    const el = scroll.current!
+    setLoading(true)
+    try {
+      const more = await call<Message[]>('threads/' + peer + '?before=' + combined[0].id)
+      const previous = el.scrollHeight
+      extend((old) => [...more, ...old])
+      atEnd(more.length < 50)
+      requestAnimationFrame(() => {
+        el.scrollTop += el.scrollHeight - previous
+      })
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setLoading(false)
+    }
+  }
   const [draft, setDraft] = useState(sessionStorage.getItem(key) ?? '')
   const [retry, setRetry] = useState<Send | null>(
     JSON.parse(sessionStorage.getItem(key + '.retry') ?? 'null'),
@@ -94,6 +145,8 @@ function Conversation({
   const scroll = useRef<HTMLDivElement>(null)
   const bottom = useRef(true)
   const last = tail(thread)
+  const needsHistory =
+    thread.unread > combined.filter((m) => m.id > thread.seen && m.author !== me).length
   function edit(value: string) {
     sessionStorage.setItem(key, value)
     setDraft(value)
@@ -111,16 +164,17 @@ function Conversation({
   useEffect(() => {
     const el = scroll.current
     if (!el || !last) return
-    if (bottom.current || last.author === me) el.scrollTop = el.scrollHeight
+    if (!loading && (bottom.current || last.author === me)) el.scrollTop = el.scrollHeight
     const mark = () => {
       bottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 10
       if (
         el.clientHeight > 0 &&
         document.visibilityState === 'visible' &&
         bottom.current &&
+        !needsHistory &&
         thread.seen < last.id
       ) {
-        void request('threads/' + peer + '/read/' + last.id, me, 'POST')
+        void call('threads/' + peer + '/read/' + last.id, {})
           .then(refresh)
           .catch(() => {})
       }
@@ -132,7 +186,7 @@ function Conversation({
       document.removeEventListener('visibilitychange', mark)
       el.removeEventListener('scroll', mark)
     }
-  }, [last?.id, thread.seen, me, peer, refresh])
+  }, [last?.id, thread.seen, me, peer, refresh, needsHistory])
 
   async function send() {
     if (!draft.trim() || busy) return
@@ -141,7 +195,7 @@ function Conversation({
     setBusy(true)
     pending(input)
     try {
-      await request('threads/' + peer + '/messages', me, 'POST', input)
+      await call('threads/' + peer + '/messages', input)
       edit('')
       pending(null)
     } catch (e) {
@@ -161,36 +215,50 @@ function Conversation({
         <button className="mobile" onClick={back} aria-label="Back to messages">
           <ArrowLeft />
         </button>
-        <Avatar id={peer} />
-        <strong>{byHandle[peer].name}</strong>
-        <small>@{peer}</small>
+        <Avatar name={thread.title} image={thread.avatar} group={!!thread.members} />
+        <strong>{thread.title}</strong>
+        <small>
+          {thread.members
+            ? thread.members.length + ' members'
+            : peer.startsWith('~')
+              ? ''
+              : '@' + peer}
+        </small>
         <button title="Conversation details" onClick={details}>
           <Ellipsis />
         </button>
       </header>
       <div className="history" ref={scroll} role="log" aria-label="Conversation">
-        <div className="intro">
-          <Avatar id={peer} />
-          <h2>{byHandle[peer].name}</h2>
-          <p>
-            {messages.length
-              ? 'This is the beginning of your conversation.'
-              : 'No messages yet. Send a message to get started.'}
-          </p>
-        </div>
-        {messages.map((m, i) => {
-          const prev = messages[i - 1]
+        {messages.length === 50 && !end ? (
+          <button disabled={loading} onClick={older}>
+            {needsHistory ? 'Load earlier unread messages' : 'Load earlier messages'}
+          </button>
+        ) : (
+          <div className="intro">
+            <Avatar name={thread.title} image={thread.avatar} group={!!thread.members} />
+            <h2>{thread.title}</h2>
+            <p>
+              {messages.length
+                ? 'This is the beginning of your conversation.'
+                : 'No messages yet. Send a message to get started.'}
+            </p>
+          </div>
+        )}
+        {combined.map((m, i) => {
+          const prev = combined[i - 1]
           const divider = !prev || date(prev.time) !== date(m.time)
           const group = !divider && m.author === prev.author && m.time - prev.time < 180000
           return (
             <div key={m.id}>
               {divider && <div className="divider">{date(m.time)}</div>}
-              <article className={group ? 'follow' : ''}>
-                {!group && <Avatar id={m.author} />}
+              <article title={'Message ID ' + m.id} className={group ? 'follow' : ''}>
+                {!group && (
+                  <Avatar name={m.name} image={peer === m.author ? thread.avatar : undefined} />
+                )}
                 <div>
                   {!group && (
                     <div className="author">
-                      <strong>{byHandle[m.author].name}</strong>
+                      <strong>{m.name}</strong>
                       {m.author === me && <em>You</em>} <small>{clock.format(m.time)}</small>
                     </div>
                   )}
@@ -216,7 +284,7 @@ function Conversation({
             <textarea
               aria-label="Message"
               rows={1}
-              placeholder={'Message ' + byHandle[peer].name + '…'}
+              placeholder={'Message ' + thread.title + '…'}
               value={draft}
               onChange={(e) => edit(e.target.value)}
               readOnly={!!retry || busy}
@@ -237,7 +305,9 @@ function Conversation({
           </form>
         ) : (
           <button className="muted" onClick={details}>
-            Messaging unavailable · View contact options
+            {state === 'archived'
+              ? 'Read-only archive · Details'
+              : 'Messaging unavailable · View contact options'}
           </button>
         )}
       </footer>
@@ -246,108 +316,251 @@ function Conversation({
 }
 
 type Panel =
-  | 'Switch demo profile'
-  | 'Add contact'
   | 'Contacts'
   | 'Requests'
-  | 'Conversation details'
+  | 'Add contact'
   | 'New message'
-function App({ me, switchTo }: { me: string; switchTo: (id: string) => void }) {
-  const { inbox, live, online, refresh } = useInbox(me)
+  | 'New group'
+  | 'Conversation details'
+  | 'Settings'
+  | 'Support'
+  | 'Review queue'
+  | 'Request ownership'
+type State = ReturnType<typeof useInbox>
+
+function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: State }) {
+  const { online, live, refresh } = session
+  const { self, threads, invites } = inbox
+  const me = self.handle
   const [selection, setSelection] = useState('')
   const [panel, setPanel] = useState<Panel>()
   const [query, setQuery] = useState('')
+  const [error, fail] = useState('')
+  const [result, setResult] = useState<Lookup>()
   const [filter, setFilter] = useState(false)
-  const [lookup, setLookup] = useState('')
-  const [error, setError] = useState('')
+  const [mobile, setMobile] = useState(false)
   const [menu, setMenu] = useState(false)
-  const [mobileChat, setMobileChat] = useState(false)
-  const all = inbox?.threads ?? []
-  const contacts = all.filter((t) => t.state === 'connected')
-  const requests = all.filter((t) => ['sent', 'received'].includes(t.state))
-  const chats = all
-    .filter((t) => t.messages.length || t.state === 'connected')
+  const contacts = threads.filter((t) => !t.members && t.state === 'connected')
+  const requests = threads.filter((t) => ['sent', 'received'].includes(t.state))
+  const chats = threads
+    .filter((t) => t.messages.length || t.members || t.state === 'connected')
     .sort((a, b) => (tail(b)?.time ?? 0) - (tail(a)?.time ?? 0))
   const visible = chats.filter(
     (t) =>
-      (!filter || unread(t)) &&
-      (byHandle[t.peer].name + ' ' + t.peer).toLowerCase().includes(query.trim().toLowerCase()),
+      (!filter || t.unread) &&
+      (t.title + ' ' + t.peer).toLowerCase().includes(query.toLowerCase().trim()),
   )
-  const current = chats.find((t) => t.peer === selection) ?? chats[0]
+  const current = chats.find((t) => t.peer === selection) ?? (!selection ? chats[0] : undefined)
+  const pending = requests.filter((t) => t.state === 'received').length + invites.length
   useEffect(() => {
-    if (current && current.peer !== selection) setSelection(current.peer)
-  }, [current?.peer, selection])
-  if (!inbox)
-    return (
-      <div className="splash">
-        {online ? 'Opening Relay…' : <button onClick={refresh}>Connection failed · Retry</button>}
-      </div>
-    )
-  function modal(p?: Panel) {
-    setPanel(p)
-    setLookup('')
-    setError('')
+    if (!selection && current) setSelection(current.peer)
+  }, [selection, current])
+  const previous = useRef('')
+  useEffect(() => {
+    if (selection && !current && previous.current === selection) {
+      setPanel(undefined)
+      setMobile(false)
+      setSelection('')
+      fail('Conversation no longer available.')
+    }
+    previous.current = current?.peer ?? ''
+  }, [selection, current])
+  function modal(next?: Panel) {
+    setPanel(next)
     setMenu(false)
+    setResult(undefined)
+    fail('')
   }
   function open(peer: string) {
     setSelection(peer)
+    setMobile(true)
     modal()
-    setMobileChat(true)
   }
-  function action(t: Thread, verb: string, label: string, icon?: ReactNode) {
-    return (
+  async function run(path: string, after?: () => void, data: object = {}) {
+    try {
+      fail('')
+      await call(path, data)
+      await refresh()
+      after?.()
+    } catch (e) {
+      fail((e as Error).message)
+      void refresh()
+    }
+  }
+  function row(p: string, title: string, state: Thread['state'], avatar?: string) {
+    const action = (verb: string, label: string, icon?: ReactNode) => (
       <button
-        key={verb}
-        onClick={async () => {
-          setError('')
-          try {
-            await request('contacts/' + t.peer + '/' + verb, me, 'POST')
-            await refresh()
-            if (verb === 'accept') open(t.peer)
-            if (verb === 'block' || verb === 'remove') modal()
-          } catch (e) {
-            setError((e as Error).message)
-            void refresh()
-          }
+        onClick={() => {
+          if (
+            verb === 'block' &&
+            !confirm(
+              'Stop direct contact? You will still see each other in shared groups. You can leave a group or report an interaction separately.',
+            )
+          )
+            return
+          void run('contacts/' + p + '/' + verb, () => {
+            if (verb === 'accept') open(p)
+            else if (verb === 'request') modal('Requests')
+            else if (panel === 'Conversation details' || panel === 'Add contact') modal()
+          })
         }}
       >
         {icon}
         {label}
       </button>
     )
-  }
-  function row(t: Thread) {
     return (
-      <div className="row" key={t.peer}>
-        <Avatar id={t.peer} />
+      <div className="row" key={p}>
+        <Avatar name={title} image={avatar} />
         <span>
-          {byHandle[t.peer].name}
-          <small>@{t.peer}</small>
+          {title}
+          <small>{!p.startsWith('~') && '@' + p}</small>
         </span>
-        {t.state === 'sent' && action(t, 'cancel', 'Cancel request')}
-        {t.state === 'received' && (
+        {state === 'sent' && action('cancel', 'Cancel request')}
+        {state === 'received' && (
           <>
-            {action(t, 'decline', 'Decline')}
-            {action(t, 'accept', 'Accept', <Check />)}
+            {action('decline', 'Decline')}
+            {action('accept', 'Accept', <Check />)}
           </>
         )}
-        {t.state === 'none' && action(t, 'request', 'Connect', <UserPlus />)}
-        {t.state === 'cooldown' && <small>Try again after 7 days</small>}
-        {t.state === 'blocked' && action(t, 'unblock', 'Unblock')}
-        {t.state === 'connected' &&
+        {state === 'none' && !p.startsWith('~') && action('request', 'Connect', <UserPlus />)}
+        {state === 'cooldown' && <small>Seven-day wait after decline</small>}
+        {state === 'blocked' && action('unblock', 'Unblock')}
+        {state === 'connected' &&
           (panel === 'Conversation details' ? (
-            action(t, 'remove', 'Remove', <UserMinus />)
+            action('remove', 'Remove', <UserMinus />)
           ) : (
-            <button onClick={() => open(t.peer)}>
+            <button onClick={() => open(p)}>
               <MessageCircle />
               Message
             </button>
           ))}
+        {(panel === 'Conversation details' || state === 'received') &&
+          state !== 'blocked' &&
+          !p.startsWith('~') &&
+          action('block', 'Block', <Ban />)}
       </div>
     )
   }
+  function group(t: Thread) {
+    const owner = t.owner_id === me
+    const path = 'groups/' + t.peer + '/'
+    const act = (a: string, target?: string) =>
+      run(
+        path + a,
+        () => {
+          if (a === 'leave' || a === 'close') modal()
+        },
+        { target },
+      )
+    return (
+      <>
+        <p>
+          {t.description || 'Private group'} · {t.members!.length}/100 members
+        </p>
+        {t.closed ? (
+          <p>Read-only until {when(t.closed + 30 * 86400000)}</p>
+        ) : (
+          <>
+            {owner && (
+              <details>
+                <summary>Edit group</summary>
+                <Action
+                  label="Save changes"
+                  run={async (d) => {
+                    await call(path + 'edit', d)
+                    await refresh()
+                    return 'Group updated.'
+                  }}
+                >
+                  <Field label="Name" name="title" value={t.title} />
+                  <Field label="Description" name="description" value={t.description} optional />
+                </Action>
+              </details>
+            )}
+            {t.successor === me && (
+              <>
+                <p>You have been offered ownership.</p>
+                <button onClick={() => act('take')}>Accept ownership</button>
+                <button onClick={() => act('refuse')}>Decline ownership</button>
+              </>
+            )}
+          </>
+        )}
+        {t.members!.map((p) => (
+          <div className="row" key={p.handle}>
+            <Avatar name={p.display_name} />
+            <span>
+              {p.display_name}
+              <small>
+                @{p.handle} {t.owner_id === p.handle ? '· Owner' : ''}
+              </small>
+            </span>
+            {owner && p.handle !== me && !t.closed && (
+              <>
+                <button disabled={t.successor === p.handle} onClick={() => act('offer', p.handle)}>
+                  {t.successor === p.handle ? 'Offered' : 'Offer ownership'}
+                </button>
+                <button
+                  onClick={() => {
+                    if (confirm('Remove this member and end their access?'))
+                      void act('remove', p.handle)
+                  }}
+                >
+                  Remove
+                </button>
+              </>
+            )}
+          </div>
+        ))}
+        {!t.closed && (
+          <>
+            {owner ? (
+              <>
+                <h4>Invite contacts</h4>
+                {contacts
+                  .filter((c) => !t.members!.some((m) => m.handle === c.peer))
+                  .map((c) => (
+                    <button
+                      key={c.peer}
+                      disabled={t.pending?.includes(c.peer)}
+                      onClick={() => act('invite', c.peer)}
+                    >
+                      <UserPlus />
+                      {t.pending?.includes(c.peer) ? 'Invited' : 'Invite'} {c.title}
+                    </button>
+                  ))}
+                <button
+                  onClick={() => {
+                    if (
+                      confirm('Close this group? The read-only archive will expire after 30 days.')
+                    )
+                      void act('close')
+                  }}
+                >
+                  Close group
+                </button>
+              </>
+            ) : (
+              <button onClick={() => modal('Request ownership')}>
+                Owner unavailable? Request help
+              </button>
+            )}
+            <button
+              onClick={() => {
+                if (confirm('Leave and lose access to this group history?')) void act('leave')
+              }}
+            >
+              Leave group
+            </button>
+          </>
+        )}
+      </>
+    )
+  }
+  const person = (t: Thread) => row(t.peer, t.title, t.state, t.avatar)
   return (
-    <div className={'shell' + (mobileChat && current ? ' reading' : '') + (menu ? ' menu' : '')}>
+    <div className={'shell' + (mobile && current ? ' reading' : '') + (menu ? ' menu' : '')}>
       <nav>
         <header>
           <AudioLines className="mark" />
@@ -373,30 +586,43 @@ function App({ me, switchTo }: { me: string; switchTo: (id: string) => void }) {
         </button>
         <button onClick={() => modal('Requests')}>
           <Inbox />
-          Requests{requests.some((t) => t.state === 'received') && <i />}
+          Requests{pending > 0 && <em>{pending}</em>}
         </button>
-        <div className="label">Direct messages</div>
-        {contacts.map((t) => (
-          <button key={t.peer} onClick={() => open(t.peer)}>
-            <Avatar id={t.peer} />
-            {byHandle[t.peer].name}
-          </button>
-        ))}
+        <button onClick={() => modal('New group')}>
+          <Plus />
+          New group
+        </button>
+        <div className="label">Groups</div>
+        {threads
+          .filter((t) => t.members)
+          .map((t) => (
+            <button className="groupLink" key={t.peer} onClick={() => open(t.peer)}>
+              <Hash />
+              {t.title}
+            </button>
+          ))}
+        {!threads.some((t) => t.members) && <small className="hint">No groups yet</small>}
         <div className="status">
           <i className={!online ? 'offline' : live ? 'live' : ''} />
           {!online ? 'Reconnecting…' : live ? 'Live updates' : 'Periodic updates'}
         </div>
-        <button
-          className="profile"
-          onClick={() => modal('Switch demo profile')}
-          title="Switch demo profile"
-        >
-          <Avatar id={me} />
+        {self.reviewer && (
+          <button onClick={() => modal('Review queue')}>
+            <ShieldCheck />
+            Review queue
+          </button>
+        )}
+        <button onClick={() => modal('Support')}>
+          <LifeBuoy />
+          Support
+        </button>
+        <button className="profile" onClick={() => modal('Settings')} title="Account settings">
+          <Avatar name={self.display_name} image={self.avatar} />
           <span>
-            {byHandle[me].name}
-            <small>Demo profile</small>
+            {self.display_name}
+            <small>@{me}</small>
           </span>
-          <ChevronsUpDown />
+          <Settings2 />
         </button>
       </nav>
       <aside>
@@ -429,11 +655,15 @@ function App({ me, switchTo }: { me: string; switchTo: (id: string) => void }) {
               className={'thread ' + (current?.peer === t.peer ? 'active' : '')}
               onClick={() => open(t.peer)}
             >
-              <Avatar id={t.peer} />
+              <Avatar name={t.title} image={t.avatar} group={!!t.members} />
               <span>
-                {byHandle[t.peer].name}
+                {t.title}
                 <small>
-                  {last ? (last.author === me ? 'You: ' : '') + last.body : 'Start chatting'}
+                  {last
+                    ? (last.author === me ? 'You: ' : '') + last.body
+                    : t.closed
+                      ? 'Archived'
+                      : 'Start chatting'}
                 </small>
               </span>
               <div>
@@ -444,7 +674,7 @@ function App({ me, switchTo }: { me: string; switchTo: (id: string) => void }) {
                       : new Date(last.time).toLocaleDateString()}
                   </small>
                 )}
-                {unread(t) > 0 && <b>{unread(t)}</b>}
+                {t.unread > 0 && <b>{t.unread}</b>}
               </div>
             </button>
           )
@@ -454,6 +684,12 @@ function App({ me, switchTo }: { me: string; switchTo: (id: string) => void }) {
             {query ? 'No matches' : filter ? 'All caught up' : 'No conversations yet'}
           </p>
         )}
+        {pending > 0 && (
+          <button onClick={() => modal('Requests')}>
+            <Inbox />
+            {pending} pending
+          </button>
+        )}
         <button className="add" onClick={() => modal('Add contact')}>
           <UserPlus />
           Add contact
@@ -461,95 +697,122 @@ function App({ me, switchTo }: { me: string; switchTo: (id: string) => void }) {
       </aside>
       {current ? (
         <Conversation
-          key={current.peer + String(mobileChat)}
+          key={current.peer + ':' + current.period_id + ':' + mobile}
           thread={current}
           me={me}
           refresh={refresh}
-          back={() => setMobileChat(false)}
+          back={() => setMobile(false)}
           details={() => modal('Conversation details')}
         />
       ) : (
         <main className="splash">
           <ContactRound />
           <h2>Start a conversation</h2>
+          <p>Connect by username or invite contacts to a private group.</p>
           <button className="primary" onClick={() => modal('Add contact')}>
             Add contact
           </button>
+          <button onClick={() => modal('New group')}>Create group</button>
         </main>
       )}
       {!online && (
         <div className="notice" role="alert">
-          Offline · Showing saved messages
+          Connection interrupted · Retrying
         </div>
+      )}
+      {!panel && error && (
+        <button className="notice" onClick={() => fail('')}>
+          {error} <X />
+        </button>
       )}
       {panel && (
         <Modal title={panel} close={() => modal()}>
-          {panel === 'Switch demo profile' && (
-            <>
-              <p>
-                Local sandbox · Use fictional data only. Open a second tab and choose another
-                profile to chat.
-              </p>
-              {Object.values(byHandle).map((p) => (
-                <button
-                  className="row"
-                  key={p.handle}
-                  onClick={() => {
-                    modal()
-                    switchTo(p.handle)
-                  }}
-                >
-                  <Avatar id={p.handle} />
-                  <span>
-                    {p.name}
-                    <small>@{p.handle}</small>
-                  </span>
-                  {p.handle === me && <Check />}
-                </button>
-              ))}
-            </>
+          {panel === 'Settings' && <Settings user={self} refresh={refresh} />}
+          {panel === 'Review queue' && <Review />}
+          {panel === 'Support' && <Help user={self} info={info} target={current?.peer ?? ''} />}
+          {panel === 'Request ownership' && (
+            <Help user={self} info={info} start="Succession" target={current?.peer} />
+          )}
+          {panel === 'New group' && (
+            <Action
+              label="Create group"
+              primary
+              run={async (d) => {
+                const room = await call<{ id: string }>('groups', d)
+                await refresh()
+                open(room.id)
+                modal('Conversation details')
+              }}
+            >
+              <Field name="title" label="Group name" />
+              <Field name="description" label="Description" optional />
+              <p>New members see messages sent after they join.</p>
+            </Action>
           )}
           {panel === 'Add contact' && (
             <>
-              <label>
-                <CircleUserRound />
-                <input
-                  autoFocus
-                  aria-label="Username"
-                  placeholder="Exact username"
-                  value={lookup}
-                  onChange={(e) => setLookup(e.target.value)}
-                />
-              </label>
-              {!lookup ? (
-                <p>Enter an exact demo username, such as noah or iris.</p>
-              ) : all.find((t) => t.peer === lookup.toLowerCase()) ? (
-                all.filter((t) => t.peer === lookup.toLowerCase()).map(row)
-              ) : (
-                <p>No matching profile</p>
-              )}
+              <Action
+                label="Find contact"
+                primary
+                run={async (d) => {
+                  setResult(undefined)
+                  setResult(await call<Lookup>('contacts?handle=' + encodeURIComponent(d.handle)))
+                }}
+              >
+                <Field name="handle" label="Exact username" />
+              </Action>
+              {result && row(result.handle, result.display_name, result.state, result.avatar)}
             </>
           )}
-          {panel === 'Requests' &&
-            (requests.length ? requests.map(row) : <p>No pending requests.</p>)}
+          {panel === 'Requests' && (
+            <>
+              {requests.map(person)}
+              {invites.map((i) => (
+                <div className="row" key={i.room}>
+                  <span>
+                    {i.title}
+                    <small>
+                      From @{i.inviter} · expires {when(i.expires)}
+                    </small>
+                  </span>
+                  <button onClick={() => run('groups/' + i.room + '/decline')}>Decline</button>
+                  <button onClick={() => run('groups/' + i.room + '/accept', () => open(i.room))}>
+                    Join
+                  </button>
+                </div>
+              ))}
+              {!requests.length && !invites.length && <p>No pending requests.</p>}
+            </>
+          )}
           {(panel === 'Contacts' || panel === 'New message') && (
             <>
-              {contacts.map(row)}
-              {panel === 'Contacts' && all.filter((t) => t.state === 'blocked').map(row)}
+              {contacts.map(person)}
+              {panel === 'Contacts' && threads.filter((t) => t.state === 'blocked').map(person)}
               <button onClick={() => modal('Add contact')}>
                 <UserPlus />
                 Add contact
+              </button>
+              <button onClick={() => modal('New group')}>
+                <Plus />
+                New group
               </button>
             </>
           )}
           {panel === 'Conversation details' && current && (
             <>
-              {row(current)}
-              <p>
-                Removing or blocking a contact stops new direct messages. Previous messages stay
-                visible.
-              </p>
-              {current.state !== 'blocked' && action(current, 'block', 'Block contact', <Ban />)}
+              {current.members ? (
+                group(current)
+              ) : (
+                <>
+                  {person(current)}
+                  <p>{current.description}</p>
+                  <p>
+                    Removing a contact ends sending. Earlier messages stay visible. Blocking does
+                    not hide shared group messages.
+                  </p>
+                </>
+              )}
+              <button onClick={() => modal('Support')}>Report an interaction</button>
             </>
           )}
           {error && <p role="alert">{error}</p>}
@@ -560,37 +823,23 @@ function App({ me, switchTo }: { me: string; switchTo: (id: string) => void }) {
 }
 
 function Root() {
-  const [me, setMe] = useState('')
-  const [failed, setFailed] = useState(false)
-  async function boot() {
-    try {
-      const users: Profile[] = await (await request('profiles', '')).json()
-      for (const p of users) byHandle[p.handle] = p
-      const saved = sessionStorage.getItem('relay.me')
-      setMe(saved && byHandle[saved] ? saved : users[0].handle)
-    } catch {
-      setFailed(true)
-    }
-  }
+  const session = useInbox()
+  const [info, set] = useState<Info>()
   useEffect(() => {
-    void boot()
+    void call<Info>('auth/info')
+      .then(set)
+      .catch(() => {})
   }, [])
-  if (!me)
+  const { guest, inbox, refresh } = session
+  if (!info || (!guest && !inbox))
     return (
       <div className="splash">
-        {failed ? <button onClick={boot}>Start the API and retry</button> : 'Opening Relay…'}
+        <AudioLines className="mark" />
+        Opening Relay…<button onClick={() => location.reload()}>Retry</button>
       </div>
     )
-  return (
-    <App
-      key={me}
-      me={me}
-      switchTo={(id) => {
-        sessionStorage.setItem('relay.me', id)
-        setMe(id)
-      }}
-    />
-  )
+  if (!inbox) return <Access info={info} refresh={refresh} />
+  if (inbox.restricted) return <Restricted user={inbox.self} info={info} />
+  return <App key={inbox.self.handle} inbox={inbox} info={info} session={session} />
 }
-
 createRoot(document.getElementById('root')!).render(<Root />)

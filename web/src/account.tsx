@@ -1,0 +1,445 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { AudioLines, ArrowRight, Mail, ShieldCheck, Monitor, LogOut } from 'lucide-react'
+import { call, logout, when, cleanDrafts, type Self, type Info, type Device } from './api'
+export type Data = Record<string, string>
+export function Action({
+  label,
+  run,
+  children,
+  primary = false,
+}: {
+  label: string
+  run: (data: Data) => Promise<unknown>
+  children?: ReactNode
+  primary?: boolean
+}) {
+  const [busy, b] = useState(false),
+    [error, e] = useState(''),
+    [note, n] = useState('')
+  return (
+    <form
+      className="stack"
+      onSubmit={async (ev) => {
+        ev.preventDefault()
+        const data = Object.fromEntries(new FormData(ev.currentTarget)) as Data
+        b(true)
+        e('')
+        n('')
+        try {
+          const result = await run(data)
+          if (typeof result === 'string') n(result)
+        } catch (err) {
+          e((err as Error).message)
+        } finally {
+          b(false)
+        }
+      }}
+    >
+      {children}
+      {error && <p role="alert">{error}</p>}
+      {note && <p role="status">{note}</p>}
+      <button className={primary ? 'primary' : 'secondary'} disabled={busy}>
+        {busy ? 'Working…' : label}
+        {primary && <ArrowRight />}
+      </button>
+    </form>
+  )
+}
+export function Field({
+  label,
+  name,
+  type = 'text',
+  value,
+  optional = false,
+}: {
+  label: string
+  name: string
+  type?: string
+  value?: string
+  optional?: boolean
+}) {
+  return (
+    <label>
+      {label}
+      {type === 'area' ? (
+        <textarea name={name} defaultValue={value} required={!optional} rows={3} />
+      ) : (
+        <input
+          name={name}
+          type={type}
+          defaultValue={value}
+          autoComplete={
+            type === 'password' ? (name === 'current' ? 'current-password' : 'new-password') : 'off'
+          }
+          required={!optional}
+        />
+      )}
+    </label>
+  )
+}
+export const current = <Field name="current" type="password" label="Current password" />
+export const passwords = (
+  <>
+    <Field name="password" type="password" label="Password · 15–128 characters" />
+    <Field name="confirm" type="password" label="Confirm password" />
+  </>
+)
+export function Verification({ purpose }: { purpose: string }) {
+  const [status, show] = useState(''),
+    [busy, setBusy] = useState(false)
+  return (
+    <>
+      <Field
+        name="email"
+        label={['Recovery', 'Email'].includes(purpose) ? 'New email' : 'Email'}
+        type="email"
+      />
+      <button
+        type="button"
+        className="secondary"
+        disabled={busy}
+        onClick={async (e) => {
+          const form = e.currentTarget.form!
+          const data = new FormData(form)
+          const email = data.get('email'),
+            current = data.get('current')
+          setBusy(true)
+          try {
+            await call('auth/code', { email, current, purpose })
+            show('Check your inbox. Eligible addresses receive a code valid for 15 minutes.')
+          } catch (err) {
+            show((err as Error).message)
+          } finally {
+            setBusy(false)
+          }
+        }}
+      >
+        <Mail />
+        {busy ? 'Sending…' : 'Send verification code'}
+      </button>
+      {status && <p role="status">{status}</p>}
+      <Field name="code" label="Verification code" />
+    </>
+  )
+}
+function deviceName(ua: string) {
+  const browser = ['Edg', 'Firefox', 'Chrome', 'Safari'].find((b) => ua.includes(b))
+  const os = ['Android', 'iPhone', 'iPad', 'Windows', 'Mac', 'Linux'].find((x) => ua.includes(x))
+  return (browser === 'Edg' ? 'Edge' : (browser ?? 'Browser')) + ' · ' + (os ?? 'Other')
+}
+function Devices({ items, choose }: { items: Device[]; choose: (id: string) => Promise<void> }) {
+  const [error, setError] = useState('')
+  return (
+    <>
+      {items.map((d) => (
+        <button
+          type="button"
+          className="row"
+          key={d.id}
+          onClick={async () => {
+            if (!confirm('End access on this device?')) return
+            try {
+              await choose(d.id)
+            } catch (e) {
+              setError((e as Error).message)
+            }
+          }}
+        >
+          <Monitor />
+          <span>
+            {deviceName(d.label)} {d.present ? '· Current' : ''}
+            <small>{when(d.last_used)}</small>
+          </span>
+          <LogOut />
+        </button>
+      ))}
+      {error && <p role="alert">{error}</p>}
+    </>
+  )
+}
+export function Access({ info, refresh }: { info: Info; refresh: () => void }) {
+  const [page, set] = useState('Sign in'),
+    [note, show] = useState(''),
+    [devices, list] = useState<Device[]>([])
+  function change(p: string) {
+    set(p)
+    show('')
+    list([])
+  }
+  const login = page === 'Sign in'
+  async function submit(d: Data) {
+    if (login) {
+      const result = await call<{ devices?: Device[] }>('auth/login', d)
+      if (result.devices) {
+        list(result.devices)
+        return
+      }
+      cleanDrafts()
+      refresh()
+    } else {
+      await call('auth/' + page.toLowerCase(), d)
+      change('Sign in')
+      show(
+        page === 'Register'
+          ? 'Account verified. Sign in to start messaging.'
+          : 'Account updated. Sign in again.',
+      )
+    }
+  }
+  return (
+    <div className="access">
+      <div className="welcome">
+        <div className="brand">
+          <AudioLines className="mark" />
+          Relay
+        </div>
+        <div className="signal" aria-hidden="true">
+          {[22, 35, 66, 40, 90, 55, 28, 70, 100, 57, 29, 49, 32, 18].map((n, i) => (
+            <i key={i} style={{ height: n + '%' }} />
+          ))}
+        </div>
+        <div className="promise">
+          <h1>
+            Pick up where
+            <br />
+            you left off.
+          </h1>
+          <p>Direct messages and private groups, together in Relay.</p>
+        </div>
+      </div>
+      <div className="entry">
+        <h2>
+          {login
+            ? 'Welcome back'
+            : page === 'Register'
+              ? 'Create your account'
+              : page === 'Reset'
+                ? 'Reset password'
+                : 'Restore account'}
+        </h2>
+        <p>
+          {note ||
+            (login
+              ? 'Sign in to Relay to continue.'
+              : page === 'Register'
+                ? 'Use the email address on your invitation.'
+                : page === 'Restore'
+                  ? 'Recover a deactivated account within 30 days.'
+                  : 'Request a code to choose a new password.')}
+        </p>
+        <Action
+          key={page}
+          label={
+            login
+              ? page
+              : page === 'Register'
+                ? 'Create account'
+                : page === 'Reset'
+                  ? 'Reset password'
+                  : 'Restore account'
+          }
+          primary
+          run={submit}
+        >
+          {login ? (
+            <>
+              <Field name="login" label="Username or email" />
+              <Field name="password" label="Password" type="password" />
+            </>
+          ) : (
+            <>
+              <Verification purpose={page} />
+              {page === 'Register' && (
+                <>
+                  <Field name="name" label="Display name" />
+                  <Field name="handle" label="Username" />
+                  <label className="check">
+                    <input type="checkbox" required value="yes" name="adult" />I am at least 18
+                    years old
+                  </label>
+                </>
+              )}
+              {page !== 'Restore' && passwords}
+            </>
+          )}
+          {devices.length > 0 && (
+            <>
+              <p>Five devices are active. Select one to sign out before continuing.</p>
+              <Devices
+                items={devices}
+                choose={async (id) => {
+                  const form = document.querySelector<HTMLFormElement>('.entry form')!
+                  await submit({ ...(Object.fromEntries(new FormData(form)) as Data), replace: id })
+                }}
+              />
+              <button type="button" onClick={() => list([])}>
+                Cancel
+              </button>
+            </>
+          )}
+        </Action>
+        <div className="links">
+          {login ? (
+            <>
+              <button onClick={() => change('Register')}>Join with invite</button>
+              <button onClick={() => change('Reset')}>Forgot password?</button>
+              <button onClick={() => change('Restore')}>Restore account</button>
+            </>
+          ) : (
+            <button onClick={() => change('Sign in')}>Back to sign in</button>
+          )}
+        </div>
+        {info.local && (
+          <div className="local">
+            <ShieldCheck />
+            <p>
+              Local testing · Join with alex@relay.test, maya@relay.test or owner@relay.test. Check{' '}
+              <a href="http://127.0.0.1:4314" target="_blank" rel="noreferrer">
+                test mail
+              </a>{' '}
+              for codes. Use fictional details only.
+            </p>
+          </div>
+        )}
+        <small>Lost email access? Contact {info.support}</small>
+      </div>
+    </div>
+  )
+}
+
+export function Settings({ user, refresh }: { user: Self; refresh: () => void }) {
+  const [items, list] = useState<Device[]>([])
+  const load = () => call<Device[]>('account/devices').then(list)
+  useEffect(() => {
+    void load().catch(() => {})
+  }, [])
+  const [page, set] = useState('Profile')
+  return (
+    <>
+      <div className="tabs">
+        {['Profile', 'Devices', 'Security', 'Delete'].map((x) => (
+          <button key={x} className={x === page ? 'selected' : ''} onClick={() => set(x)}>
+            {x}
+          </button>
+        ))}
+      </div>
+      {page === 'Profile' && (
+        <>
+          <Action
+            label="Save profile"
+            primary
+            run={async (data) => {
+              await call('account/profile', data)
+              refresh()
+              return 'Profile saved.'
+            }}
+          >
+            <Field name="name" label="Display name" value={user.display_name} />
+            <Field name="bio" label="Bio" type="area" value={user.bio} optional />
+          </Action>
+          <Action
+            label="Upload picture"
+            run={async () => {
+              const input = document.querySelector<HTMLInputElement>('#picture')!
+              const form = new FormData()
+              form.append('file', input.files![0])
+              await call('account/picture', form)
+              refresh()
+              return 'Picture updated.'
+            }}
+          >
+            <label>
+              Profile picture · JPEG or PNG, up to 1 MB
+              <input required id="picture" type="file" accept="image/png,image/jpeg" />
+            </label>
+          </Action>
+          <p>
+            @{user.handle} · {user.email}
+          </p>
+          {user.reviewer && (
+            <Action
+              label="Send invitation"
+              run={async (d) => {
+                await call('account/invite', d)
+                return 'Invitation sent.'
+              }}
+            >
+              <Field name="email" label="Invite another adult" type="email" />
+            </Action>
+          )}
+        </>
+      )}
+      {page === 'Devices' && (
+        <>
+          <p>Select a device to end that session.</p>
+          <Devices
+            items={items}
+            choose={async (id) => {
+              await call('account/revoke', { id })
+              refresh()
+              await load()
+            }}
+          />
+          <Action
+            label="Sign out everywhere"
+            run={async () => {
+              if (confirm('Sign out on every device?')) {
+                await call('account/revoke', { id: 'all' })
+                refresh()
+              }
+            }}
+          />
+        </>
+      )}
+      {page === 'Security' && (
+        <>
+          <Action
+            label="Change password and sign out"
+            run={async (d) => {
+              await call('account/password', d)
+              refresh()
+            }}
+          >
+            {current}
+            {passwords}
+          </Action>
+          <Action
+            label="Change email"
+            run={async (d) => {
+              await call('account/email', d)
+              refresh()
+              return 'Email updated.'
+            }}
+          >
+            {current}
+            <Verification purpose="Email" />
+          </Action>
+        </>
+      )}
+      {page === 'Delete' && (
+        <Action
+          label="Deactivate account"
+          run={async (d) => {
+            const result = await call<{ expires: number }>('account/delete', d)
+            cleanDrafts()
+            alert('Restore your account before ' + when(result.expires))
+            refresh()
+          }}
+        >
+          <p>
+            Transfer or close groups you own first. All devices will sign out. After 30 days your
+            personal details are removed. Retained messages may remain under Deleted User.
+          </p>
+          {current}
+          <label className="check">
+            <input required type="checkbox" />I understand the recovery window
+          </label>
+        </Action>
+      )}
+      <button onClick={() => void logout()}>
+        <LogOut />
+        Sign out
+      </button>
+    </>
+  )
+}

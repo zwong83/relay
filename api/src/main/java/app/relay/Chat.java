@@ -1,153 +1,228 @@
 package app.relay;
 
-import java.time.Clock;
-import java.time.Duration;
+import static app.relay.Contacts.*;
+import static app.relay.Store.*;
+
 import java.util.*;
-import java.util.regex.Pattern;
-import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.server.ResponseStatusException;
 
-import static app.relay.LiveUpdates.Changed;
-
-// Local sandbox only. The browser chooses a fictional identity per tab.
 @RestController
 @RequestMapping("/api")
+@Transactional
 class Chat {
-    private final JdbcTemplate db;
-    private final Clock clock;
-    private final LiveUpdates live;
-    private final ApplicationEventPublisher events;
-    private static final Pattern CHARACTER = Pattern.compile("\\X");
+  private final Store s;
+  private final LiveUpdates live;
+  private final Groups groups;
+  private final Contacts contacts;
 
-    Chat(JdbcTemplate db, Clock clock, LiveUpdates live, ApplicationEventPublisher events) {
-        this.db = db;
-        this.clock = clock;
-        this.live = live;
-        this.events = events;
-    }
+  Chat(Store s, LiveUpdates live, Groups groups, Contacts contacts) {
+    this.s = s;
+    this.live = live;
+    this.groups = groups;
+    this.contacts = contacts;
+  }
 
-    record Pair(String a, String b, String status, String actor, long changed) {
-        String view(String me, long now) {
-            long age = now - changed;
-            boolean mine = me.equals(actor);
-            return switch (status) {
-                case "pending" -> age >= Duration.ofDays(30).toMillis() ? "none" : mine ? "sent" : "received";
-                case "declined" -> !mine && age < Duration.ofDays(7).toMillis() ? "cooldown" : "none";
-                case "blocked" -> mine ? "blocked" : "none";
-                default -> status;
-            };
-        }
-    }
-    record Entry(long id, String author, UUID requestId, String body, long time) {}
-    record ThreadView(String peer, String state, long seen, List<Entry> messages) {}
-    record Inbox(UUID topic, List<ThreadView> threads) {}
-    record Submission(UUID requestId, String body) {}
-    record Problem(String error) {}
+  record Entry(long id, String author, String name, UUID requestId, String body, long time) {}
 
-    @ExceptionHandler(ResponseStatusException.class)
-    Problem failure(ResponseStatusException e, jakarta.servlet.http.HttpServletResponse res) {
-        res.setStatus(e.getStatusCode().value());
-        return new Problem(e.getReason());
-    }
+  record Window(String channel, long since, boolean closed) {}
 
-    private static void require(boolean condition, String reason) {
-        if (!condition) throw new ResponseStatusException(HttpStatus.CONFLICT, reason);
-    }
+  record Submission(UUID requestId, String body) {}
 
-    private Pair lock(String me, String peer) {
-        String a = me.compareTo(peer) < 0 ? me : peer;
-        String b = a.equals(me) ? peer : me;
-        var pairs = db.query("select * from pairs where a=? and b=? for update",
-            (r, i) -> new Pair(a, b, r.getString("status"), r.getString("actor"), r.getLong("changed_at")), a, b);
-        require(!pairs.isEmpty(), "Choose a different demo profile.");
-        return pairs.getFirst();
+  private Window access(String me, String peer, boolean lock) {
+    if (peer.startsWith("g-")) {
+      var room = s.one("select closed from rooms where id=?" + (lock ? " for update" : ""), peer);
+      long closed = (long) room.get("closed");
+      check(closed == 0 || closed > s.now() - 30 * DAY, "Archive expired.");
+      var m =
+          s.one(
+              "select since_id from participants where member_id=? and room=? and ended is null",
+              me,
+              peer);
+      return new Window(peer, (long) m.get("since_id"), closed != 0);
     }
+    s.one(
+        "select a from links where a=? and b=?" + (lock ? " for update" : ""),
+        first(me, peer),
+        last(me, peer));
+    return new Window(channel(me, peer), 0, false);
+  }
 
-    @GetMapping("/profiles")
-    List<DemoProfiles.Profile> profiles() {
-        return DemoProfiles.ALL;
-    }
+  List<Entry> page(Window w, long before) {
+    var rows =
+        s.db.query(
+            """
+            select p.*,a.display_name from posts p join accounts a on p.author=a.handle
+            where channel=? and id>? and id<? order by id desc limit 50
+            """,
+            (r, i) ->
+                new Entry(
+                    r.getLong("id"),
+                    r.getString("author"),
+                    r.getString("display_name"),
+                    UUID.fromString(r.getString("request_id")),
+                    s.content.decrypt(r.getString("body")),
+                    r.getLong("sent_at")),
+            w.channel,
+            w.since,
+            before);
+    Collections.reverse(rows);
+    return rows;
+  }
 
-    @GetMapping("/inbox")
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    Inbox inbox(@RequestHeader("X-Demo") String me) {
-        require(DemoProfiles.ALL.stream().anyMatch(p -> p.handle().equals(me)), "Unknown profile.");
-        var threads = db.query("""
-            select p.*, coalesce(s.seen,0) as seen from pairs p
-            left join read_positions s on s.reader=? and s.peer=case when p.a=? then p.b else p.a end
-            where p.a=? or p.b=?
-            """, (r, i) -> {
-                var p = new Pair(r.getString("a"), r.getString("b"), r.getString("status"),
-                    r.getString("actor"), r.getLong("changed_at"));
-                var messages = db.query("select * from messages where a=? and b=? order by id",
-                    (row, n) -> new Entry(row.getLong("id"), row.getString("author"),
-                        row.getObject("request_id", UUID.class), row.getString("body"), row.getLong("sent_at")),
-                    p.a, p.b);
-                return new ThreadView(p.a.equals(me) ? p.b : p.a, p.view(me, clock.millis()),
-                    r.getLong("seen"), messages);
-            }, me, me, me, me);
-        return new Inbox(live.topic(me), threads);
-    }
+  @GetMapping("/threads/{peer}")
+  List<Entry> older(@PathVariable String peer, @RequestParam long before) {
+    return page(access(s.me(), peer, false), before);
+  }
 
-    @PostMapping("/contacts/{peer}/{action}")
-    @Transactional
-    void change(@RequestHeader("X-Demo") String me, @PathVariable String peer, @PathVariable String action) {
-        Pair p = lock(me, peer);
-        long now = clock.millis();
-        String view = p.view(me, now);
-        if (action.equals("request") && view.equals("sent")) return;
-        if (action.equals("accept") && view.equals("connected")) return;
-        String next = switch (action) {
-            case "request" -> view.equals("none") && !p.status.equals("blocked") ? "pending" : null;
-            case "accept" -> view.equals("received") ? "connected" : null;
-            case "decline" -> view.equals("received") ? "declined" : null;
-            case "cancel" -> view.equals("sent") ? "none" : null;
-            case "remove" -> view.equals("connected") ? "none" : null;
-            case "block" -> !p.status.equals("blocked") ? "blocked" : null;
-            case "unblock" -> view.equals("blocked") ? "none" : null;
-            default -> null;
-        };
-        require(next != null, "That action is unavailable. Check the latest contact status.");
-        db.update("update pairs set status=?, actor=?, changed_at=? where a=? and b=?", next, me, now, p.a, p.b);
-        events.publishEvent(new Changed(me, peer));
-    }
+  private void load(Map<String, Object> view, String me, Window w) {
+    var seen =
+        s.db.queryForObject(
+            "select coalesce(max(seen),0) from positions where reader=? and channel=?",
+            Long.class,
+            me,
+            w.channel);
+    var messages = page(w, Long.MAX_VALUE);
+    view.put("seen", seen);
+    view.put("messages", messages);
+    view.put(
+        "unread",
+        s.db.queryForObject(
+            "select count(*) from posts where channel=? and id>? and author<>?",
+            Long.class,
+            w.channel,
+            Math.max(w.since, seen),
+            me));
+  }
 
-    @PostMapping("/threads/{peer}/messages")
-    @Transactional
-    void send(@RequestHeader("X-Demo") String me, @PathVariable String peer, @RequestBody Submission input) {
-        require(input.requestId != null && input.body != null && !input.body.isBlank(), "Enter a message.");
-        require(CHARACTER.matcher(input.body).results().limit(4001).count() <= 4000, "Use at most 4,000 characters.");
-        Pair p = lock(me, peer);
-        var previous = db.queryForList("select body from messages where a=? and b=? and author=? and request_id=?",
-            String.class, p.a, p.b, me, input.requestId);
-        if (!previous.isEmpty()) {
-            require(previous.getFirst().equals(input.body), "The original message already has different text.");
-            return;
-        }
-        require(p.status.equals("connected"), "You must be contacts to send messages.");
-        db.update("insert into messages(a,b,author,request_id,body,sent_at) values(?,?,?,?,?,?)",
-            p.a, p.b, me, input.requestId, input.body, clock.millis());
-        events.publishEvent(new Changed(me, peer));
+  @GetMapping("/inbox")
+  @Transactional(isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+  Object inbox() {
+    var me = s.session(true);
+    var self =
+        s.one(
+            """
+select handle,email,display_name,bio,avatar,reviewer,suspended_until,sanction,reason from accounts where handle=?
+""",
+            me);
+    if ((long) self.get("suspended_until") > s.now())
+      return Map.of("self", self, "restricted", true);
+    var threads = new ArrayList<Map<String, Object>>();
+    var profiles =
+        s.rows(
+            """
+            select l.*,p.handle,p.display_name,p.avatar,p.bio from links l join accounts p
+            on p.handle=case when l.a=? then l.b else l.a end where l.a=? or l.b=?
+            """,
+            me,
+            me,
+            me);
+    for (var p : profiles) {
+      String peer = (String) p.get("handle");
+      String state = contacts.state(me, peer, p);
+      var w = new Window(channel(me, peer), 0, false);
+      if (state.equals("none") && !s.exists("posts where channel=?", w.channel)) continue;
+      var view = new HashMap<String, Object>();
+      view.put("peer", peer);
+      view.put("state", state);
+      view.put("title", p.get("display_name"));
+      view.put("avatar", p.get("avatar"));
+      view.put("description", p.get("bio"));
+      load(view, me, w);
+      threads.add(view);
     }
+    for (var view :
+        s.rows(
+            """
+select r.id as peer,r.title,r.description,r.closed,r.owner_id,r.successor,p.since_id,p.period_id
+from participants p join rooms r on p.room=r.id where p.member_id=? and p.ended is null
+and (r.closed=0 or r.closed>?)
+""",
+            me,
+            s.now() - 30 * DAY)) {
+      String id = (String) view.get("peer");
+      boolean closed = (long) view.get("closed") != 0;
+      view.put("state", closed ? "archived" : "connected");
+      view.put(
+          "members",
+          s.rows(
+              """
+select a.handle,a.display_name from participants p join accounts a on a.handle=p.member_id
+where p.room=? and p.ended is null order by a.handle
+""",
+              id));
+      if (me.equals(view.get("owner_id")))
+        view.put(
+            "pending",
+            s.strings("select invited from invitations where room=? and expires>?", id, s.now()));
+      load(view, me, new Window(id, (long) view.get("since_id"), closed));
+      threads.add(view);
+    }
+    var invites =
+        s.rows(
+            """
+            select i.room,r.title,i.inviter,i.expires from invitations i join rooms r on r.id=i.room
+            where invited=? and expires>? and r.closed=0
+            """,
+            me,
+            s.now());
+    return Map.of("self", self, "threads", threads, "invites", invites, "topic", live.topic(me));
+  }
 
-    @PostMapping("/threads/{peer}/read/{id}")
-    @Transactional
-    void read(@RequestHeader("X-Demo") String me, @PathVariable String peer, @PathVariable long id) {
-        Pair p = lock(me, peer);
-        require(db.queryForObject("select count(*) from messages where a=? and b=? and id=?",
-            Integer.class, p.a, p.b, id) == 1, "Message unavailable.");
-        int written = db.update("""
-            merge into read_positions r
-            using (values (cast(? as varchar),cast(? as varchar),cast(? as bigint))) v(reader,peer,seen)
-            on r.reader=v.reader and r.peer=v.peer
-            when matched and r.seen < v.seen then update set seen=v.seen
-            when not matched then insert (reader,peer,seen) values (v.reader,v.peer,v.seen)
-            """, me, peer, id);
-        if (written > 0) events.publishEvent(new Changed(me));
+  @PostMapping("/threads/{peer}/messages")
+  void send(@PathVariable String peer, @RequestBody Submission input) {
+    String me = s.me();
+    field(input.body, 4000, true);
+    check(input.requestId != null, "Message identity required.");
+    boolean group = peer.startsWith("g-");
+    if (!group) s.lockPeople(me);
+    Window w = access(me, peer, true);
+    if (group) s.lockPeople(me);
+    var previous =
+        s.rows(
+            "select id,body from posts where channel=? and author=? and request_id=?",
+            w.channel,
+            me,
+            input.requestId.toString());
+    if (!previous.isEmpty()) {
+      check(
+          (long) previous.getFirst().get("id") > w.since
+              && input.body.equals(s.content.decrypt((String) previous.getFirst().get("body"))),
+          "Original submission unavailable.");
+      return;
     }
+    check(!w.closed, "This group is archived.");
+    if (!group) {
+      s.active(peer);
+      check(s.connected(me, peer) && !s.blocked(me, peer), "Messaging unavailable.");
+    }
+    s.update(
+        "insert into posts(channel,author,request_id,body,sent_at) values(?,?,?,?,?)",
+        w.channel,
+        me,
+        input.requestId.toString(),
+        s.content.encrypt(input.body),
+        s.now());
+    if (group) groups.broadcast(peer);
+    else s.notifyUsers(me, peer);
+  }
+
+  @PostMapping("/threads/{peer}/read/{id}")
+  void read(@PathVariable String peer, @PathVariable long id) {
+    String me = s.me();
+    var w = access(me, peer, true);
+    check(
+        id > w.since && s.exists("posts where channel=? and id=?", w.channel, id),
+        "Message unavailable.");
+    if (s.exists("positions where reader=? and channel=?", me, w.channel)) {
+      if (s.update(
+              "update positions set seen=? where reader=? and channel=? and seen<?",
+              id,
+              me,
+              w.channel,
+              id)
+          == 0) return;
+    } else s.update("insert into positions values(?,?,?)", me, w.channel, id);
+    s.notifyUsers(me);
+  }
 }

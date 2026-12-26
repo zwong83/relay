@@ -1,0 +1,80 @@
+name: relay-hosted
+x-backup: &backup
+  PGBACKREST_REPO1_CIPHER_PASS: ${RELAY_BACKUP_KEY:?Backup key required}
+services:
+  database:
+    build: ./ops
+    restart: unless-stopped
+    environment:
+      <<: *backup
+      POSTGRES_DB: relay
+      POSTGRES_PASSWORD: ${RELAY_DB_PASSWORD:?Database password required}
+      RELAY_APP_PASSWORD: ${RELAY_APP_PASSWORD:?Application password required}
+      POSTGRES_INITDB_ARGS: "--locale=C --encoding=UTF8"
+    volumes:
+      - pg:/var/lib/postgresql/data
+      - socket:/var/run/postgresql
+      - backups:/var/lib/pgbackrest
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U postgres -d relay -h 127.0.0.1"]
+      interval: 5s
+      retries: 20
+  maintenance:
+    build: ./ops
+    user: postgres
+    restart: unless-stopped
+    entrypoint: ["maintenance"]
+    environment:
+      <<: *backup
+    volumes:
+      - pg:/var/lib/postgresql/data:ro
+      - socket:/var/run/postgresql
+      - backups:/var/lib/pgbackrest
+    depends_on:
+      database:
+        condition: service_healthy
+  api:
+    build: ./api
+    restart: unless-stopped
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://database:5432/relay
+      SPRING_DATASOURCE_USERNAME: relay
+      SPRING_DATASOURCE_PASSWORD: ${RELAY_APP_PASSWORD}
+      RELAY_EVENTS: http://realtime:4312
+      RELAY_SECURE: "true"
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+      RELAY_CONTENT_KEY: ${RELAY_CONTENT_KEY:?Persistent content key required}
+      RELAY_FROM: ${RELAY_FROM:?Mail sender required}
+      RELAY_REVIEWER: ${RELAY_REVIEWER:?Reviewer email required}
+      RELAY_SUPPORT: ${RELAY_SUPPORT:?Support email required}
+      RELAY_INVITES: ${RELAY_INVITES:-}
+      RELAY_HOLIDAYS: ${RELAY_HOLIDAYS:?Service calendar required}
+      SPRING_MAIL_HOST: ${SMTP_HOST:?SMTP host required}
+      SPRING_MAIL_PORT: ${SMTP_PORT:-587}
+      SPRING_MAIL_USERNAME: ${SMTP_USER:?SMTP username required}
+      SPRING_MAIL_PASSWORD: ${SMTP_PASSWORD:?SMTP password required}
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH: "true"
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE: "true"
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_REQUIRED: "true"
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_SSL_CHECKSERVERIDENTITY: "true"
+    depends_on:
+      database:
+        condition: service_healthy
+  realtime:
+    build: ./realtime
+    restart: unless-stopped
+  web:
+    build: ./web
+    restart: unless-stopped
+    environment:
+      RELAY_SITE: ${RELAY_SITE:?TLS hostname required}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - certs:/data
+volumes:
+  pg:
+  socket:
+  backups:
+  certs:

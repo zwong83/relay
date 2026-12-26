@@ -1,14 +1,25 @@
+import { randomUUID } from 'node:crypto'
 import { defineConfig } from '@playwright/test'
-
 export default defineConfig({
   testDir: 'tests',
   workers: 1,
+  timeout: 60000,
   use: { baseURL: 'http://127.0.0.1:4320', channel: process.env.RELAY_BROWSER || 'chrome' },
   webServer: [
     {
       command:
-        'java -jar ../api/target/relay-api-0.1.0-SNAPSHOT.jar --server.port=4321 --spring.datasource.url=jdbc:h2:mem:browser',
-      url: 'http://127.0.0.1:4321/api/profiles',
+        'java -jar ../api/target/relay-api-0.1.0-SNAPSHOT.jar --server.port=4321 --spring.mail.port=4325',
+      env: {
+        RELAY_CONTENT_KEY: randomUUID(),
+        RELAY_INVITES:
+          'alex@relay.test,maya@relay.test,noah@relay.test,iris@relay.test,taylor@relay.test',
+        SPRING_DATASOURCE_URL:
+          process.env.RELAY_TEST_POSTGRES === 'yes'
+            ? 'jdbc:postgresql://127.0.0.1:4323/relay_test'
+            : 'jdbc:h2:mem:browser;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE',
+      },
+      port: 4321,
+      timeout: 60000,
     },
     {
       command: 'npm run dev -- --port 4320',

@@ -27,6 +27,7 @@ export type Thread = {
   description: string
   avatar?: string
   unread: number
+  pinnedAt?: number
   members?: Profile[]
   owner_id?: string
   successor?: string
@@ -150,6 +151,7 @@ export function useInbox() {
         }, 60)
     }
     stream.onerror = () => setLive(false)
+    stream.addEventListener('typing', () => window.dispatchEvent(new Event('relay-typing')))
     return () => {
       clearTimeout(scheduled)
       stream.close()

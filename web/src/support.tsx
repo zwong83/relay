@@ -247,7 +247,7 @@ export function Review() {
             </>
           )}
         </details>
-        <p>Claim a request to see its submitted evidence. All access is recorded.</p>
+        <p>Review reports, appeals, and support cases. Claim a case to see its submitted evidence. All access is recorded.</p>
         <button onClick={load}>Refresh queue</button>
         {error && <p role="alert">{error}</p>}
         {!queue.length && <p>No cases assigned or waiting.</p>}

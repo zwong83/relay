@@ -15,12 +15,14 @@ class Chat {
   private final LiveUpdates live;
   private final Groups groups;
   private final Contacts contacts;
+  private final TypingPresence typing;
 
-  Chat(Store s, LiveUpdates live, Groups groups, Contacts contacts) {
+  Chat(Store s, LiveUpdates live, Groups groups, Contacts contacts, TypingPresence typing) {
     this.s = s;
     this.live = live;
     this.groups = groups;
     this.contacts = contacts;
+    this.typing = typing;
   }
 
   record Entry(long id, String author, String name, UUID requestId, String body, long time) {}
@@ -28,6 +30,81 @@ class Chat {
   record Window(String channel, long since, boolean closed) {}
 
   record Submission(UUID requestId, String body) {}
+
+  record TypingInput(UUID clientId, Boolean active) {}
+
+  record Typist(String handle, String name, long ttl) {}
+
+  private Window typingAccess(String me, String peer) {
+    var w = access(me, peer, false);
+    check(!w.closed, "This group is archived.");
+    if (!peer.startsWith("g-")) {
+      s.active(peer);
+      check(s.connected(me, peer) && !s.blocked(me, peer), "Messaging unavailable.");
+    }
+    return w;
+  }
+
+  @PostMapping("/threads/{peer}/typing")
+  void typing(@PathVariable String peer, @RequestBody TypingInput input) {
+    var me = s.me();
+    var w = typingAccess(me, peer);
+    check(input.clientId != null && input.active != null, "Typing identity required.");
+    long period =
+        peer.startsWith("g-")
+            ? ((Number)
+                    s.one(
+                            "select period_id from participants where room=? and member_id=? and"
+                                + " ended is null",
+                            peer,
+                            me)
+                        .get("period_id"))
+                .longValue()
+            : 0;
+    typing.update(
+        new TypingPresence.Key(w.channel, s.token(), input.clientId), me, period, input.active);
+    var recipients = peer.startsWith("g-") ? groups.members(peer) : List.of(peer);
+    s.events.publishEvent(new LiveUpdates.Typing(recipients.toArray(String[]::new)));
+  }
+
+  @GetMapping("/threads/{peer}/typing")
+  List<Typist> typists(@PathVariable String peer) {
+    var me = s.me();
+    var w = typingAccess(me, peer);
+    var result = new TreeMap<String, Typist>();
+    typing
+        .current(w.channel)
+        .forEach(
+            (key, activity) -> {
+              if (activity.handle().equals(me)) return;
+              var accounts =
+                  s.rows(
+                      """
+select a.handle,a.display_name from accounts a join devices d on a.handle=d.handle
+where a.handle=? and d.token=? and not d.limited and a.deletion=0 and not a.deleted
+and a.suspended_until<=? and d.last_used>?
+""",
+                      activity.handle(),
+                      key.token(),
+                      s.now(),
+                      s.now() - 30 * DAY);
+              if (accounts.isEmpty()) return;
+              if (peer.startsWith("g-")
+                  && !s.exists(
+                      "participants where room=? and member_id=? and period_id=? and ended is null",
+                      peer,
+                      activity.handle(),
+                      activity.period())) return;
+              var person = accounts.getFirst();
+              result.put(
+                  activity.handle(),
+                  new Typist(
+                      activity.handle(),
+                      (String) person.get("display_name"),
+                      Math.max(0, activity.until() - s.now())));
+            });
+    return new ArrayList<>(result.values());
+  }
 
   private Window access(String me, String peer, boolean lock) {
     if (peer.startsWith("g-")) {
@@ -76,12 +153,14 @@ class Chat {
   }
 
   private void load(Map<String, Object> view, String me, Window w) {
-    var seen =
-        s.db.queryForObject(
-            "select coalesce(max(seen),0) from positions where reader=? and channel=?",
-            Long.class,
+    var position =
+        s.one(
+            "select coalesce(max(seen),0) as seen, coalesce(max(pinned_at),0) as pinned_at"
+                + " from positions where reader=? and channel=?",
             me,
             w.channel);
+    long seen = ((Number) position.get("seen")).longValue();
+    view.put("pinnedAt", position.get("pinned_at"));
     var messages = page(w, Long.MAX_VALUE);
     view.put("seen", seen);
     view.put("messages", messages);
@@ -221,6 +300,34 @@ where p.room=? and p.ended is null order by a.handle
     else s.notifyUsers(me, peer);
   }
 
+  record PinInput(Boolean pinned) {}
+
+  @PostMapping("/threads/{peer}/pin")
+  void pin(@PathVariable String peer, @RequestBody PinInput input) {
+    var me = s.me();
+    check(input.pinned != null, "Choose whether to pin this conversation.");
+    var w = access(me, peer, true);
+    check(
+        peer.startsWith("g-")
+            || s.connected(me, peer)
+            || s.exists("posts where channel=?", w.channel),
+        "Conversation unavailable.");
+    long at = input.pinned ? s.now() : 0;
+    int changed =
+        s.update(
+            "update positions set pinned_at=? where reader=? and channel=? and "
+                + (input.pinned ? "pinned_at=0" : "pinned_at>0"),
+            at,
+            me,
+            w.channel);
+    if (changed == 0) {
+      if (!input.pinned || s.exists("positions where reader=? and channel=?", me, w.channel)) return;
+      s.update(
+          "insert into positions(reader,channel,seen,pinned_at) values(?,?,0,?)", me, w.channel, at);
+    }
+    s.notifyUsers(me);
+  }
+
   @PostMapping("/threads/{peer}/read/{id}")
   void read(@PathVariable String peer, @PathVariable long id) {
     String me = s.me();
@@ -236,7 +343,7 @@ where p.room=? and p.ended is null order by a.handle
               w.channel,
               id)
           == 0) return;
-    } else s.update("insert into positions values(?,?,?)", me, w.channel, id);
+    } else s.update("insert into positions(reader,channel,seen) values(?,?,?)", me, w.channel, id);
     s.notifyUsers(me);
   }
 }

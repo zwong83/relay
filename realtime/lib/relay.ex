@@ -38,6 +38,13 @@ defmodule Relay.Router do
     send_resp(conn, 204, "")
   end
 
+  post "/typing/:topic" do
+    Registry.dispatch(Relay.Streams, topic, fn entries ->
+      for {pid, _} <- entries, do: send(pid, :typing)
+    end)
+    send_resp(conn, 204, "")
+  end
+
   match _ do
     send_resp(conn, 404, "")
   end
@@ -47,6 +54,7 @@ defmodule Relay.Router do
       {:ok, conn} ->
         receive do
           :refresh -> stream(conn, "data: refresh\n\n")
+          :typing -> stream(conn, "event: typing\ndata: refresh\n\n")
         after
           10_000 -> stream(conn, ": heartbeat\n\n")
         end

@@ -102,6 +102,109 @@ class ChatTest {
   }
 
   @Test
+  void callsRequireConsentAndStayBoundToTheAnsweringDevice() throws Exception {
+    var client = UUID.randomUUID();
+    var start = Map.of("client", client, "peer", B, "video", true, "offer", "v=0 offer");
+    api(A, "calls/start", start, 409);
+    connect();
+    var id = postAs(A, "calls/start", start).get("id").asText();
+    var command = Map.of("client", client, "id", id);
+    assertTrue(postAs(C, "calls/status", command).isEmpty());
+    api(C, "calls/accept", command, 409);
+    var incoming = postAs(B, "calls/status", command);
+    assertTrue(incoming.get("incoming").asBoolean());
+    assertFalse(incoming.has("offer"));
+    assertEquals("v=0 offer", postAs(B, "calls/accept", command).get("offer").asText());
+    device(B, "other");
+    api("other", "calls/end", command, 409);
+    api("other", "calls/answer", Map.of("client", client, "id", id, "answer", "v=0 b"), 409);
+    postAs(B, "calls/answer", Map.of("client", client, "id", id, "answer", "v=0 b"));
+    assertEquals("v=0 b", postAs(A, "calls/status", command).get("answer").asText());
+    postAs(B, "contacts/alf/block", Map.of());
+    assertTrue(postAs(A, "calls/status", command).isEmpty());
+    api(A, "calls/start", start, 409);
+    assertFalse(s.exists("positions"));
+    assertFalse(s.exists("posts"));
+  }
+
+  @Test
+  void pinsArePrivateAndIndependentOfReadPositions() throws Exception {
+    connect();
+    postAs(B, "threads/alf/messages", message("Unread"));
+    var pin = Map.of("pinned", true);
+    api(C, "threads/alf/pin", pin, 409);
+    postAs(A, "threads/ben/pin", pin);
+    var thread = api(A, "inbox", null, 200).at("/threads/0");
+    long at = thread.get("pinnedAt").asLong();
+    assertTrue(at > 0);
+    assertEquals(1, thread.get("unread").asInt());
+    assertEquals(0, api(B, "inbox", null, 200).at("/threads/0/pinnedAt").asLong());
+    postAs(A, "threads/ben/read/" + thread.at("/messages/0/id").asLong(), Map.of());
+    postAs(A, "threads/ben/pin", pin);
+    assertEquals(at, api(A, "inbox", null, 200).at("/threads/0/pinnedAt").asLong());
+    postAs(A, "threads/ben/pin", Map.of("pinned", false));
+    var unpinned = api(A, "inbox", null, 200).at("/threads/0");
+    assertEquals(0, unpinned.get("pinnedAt").asLong());
+    assertEquals(0, unpinned.get("unread").asInt());
+    var room = postAs(A, "groups", Map.of("title", "Coffee")).get("id").asText();
+    api(C, "threads/" + room + "/pin", pin, 409);
+    postAs(A, "threads/" + room + "/pin", pin);
+    assertTrue(api(A, "inbox", null, 200).at("/threads/1/pinnedAt").asLong() > 0);
+  }
+
+  @Test
+  void typingRequiresCurrentAccessAndDoesNotWriteMessagesOrReadPositions() throws Exception {
+    connect();
+    var client = UUID.randomUUID();
+    var input = Map.of("clientId", client, "active", true);
+    try {
+      postAs(B, "threads/alf/typing", input);
+      var seen = api(A, "threads/ben/typing", null, 200);
+      assertEquals(B, seen.get(0).get("handle").asText());
+      assertTrue(api(B, "threads/alf/typing", null, 200).isEmpty());
+      api(C, "threads/alf/typing", null, 409);
+      assertFalse(s.exists("posts"));
+      assertFalse(s.exists("positions"));
+      postAs(B, "threads/alf/typing", Map.of("clientId", client, "active", false));
+      assertTrue(api(A, "threads/ben/typing", null, 200).isEmpty());
+      postAs(B, "threads/alf/typing", input);
+      s.update("delete from devices where handle=?", B);
+      assertTrue(api(A, "threads/ben/typing", null, 200).isEmpty());
+      device(B, B);
+      postAs(B, "contacts/alf/block", Map.of());
+      api(A, "threads/ben/typing", null, 409);
+      api(B, "threads/alf/typing", input, 409);
+    } finally {
+      newTypingCleanup(client);
+    }
+  }
+
+  @Autowired TypingPresence presence;
+
+  void newTypingCleanup(UUID client) {
+    presence.update(new TypingPresence.Key("alf:ben", Store.hash(B), client), B, 0, false);
+  }
+
+  @Test
+  void typingFromAnEarlierMembershipPeriodDoesNotReappearAfterRejoining() throws Exception {
+    connect();
+    String room = postAs(A, "groups", Map.of("title", "Typing")).get("id").asText();
+    String path = "groups/" + room + "/";
+    postAs(A, path + "invite", Map.of("target", B));
+    postAs(B, path + "accept", Map.of());
+    postAs(B, "threads/" + room + "/typing", Map.of("clientId", UUID.randomUUID(), "active", true));
+    assertEquals(B, api(A, "threads/" + room + "/typing", null, 200).get(0).get("handle").asText());
+    postAs(A, path + "remove", Map.of("target", B));
+    assertTrue(api(A, "threads/" + room + "/typing", null, 200).isEmpty());
+    api(B, "threads/" + room + "/typing", null, 409);
+    postAs(A, path + "invite", Map.of("target", B));
+    postAs(B, path + "accept", Map.of());
+    assertTrue(api(A, "threads/" + room + "/typing", null, 200).isEmpty());
+    postAs(A, path + "close", Map.of());
+    api(A, "threads/" + room + "/typing", null, 409);
+  }
+
+  @Test
   void consentAndHistory() throws Exception {
     String path = "threads/ben/messages";
     var msg = message("hello");

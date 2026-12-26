@@ -1,0 +1,17 @@
+/output/
+/.tools/
+/data/
+**/target/
+**/node_modules/
+**/dist/
+**/deps/
+**/_build/
+**/playwright-report/
+**/test-results/
+*.log
+.env*
+.idea/
+.vscode/
+.DS_Store
+*.mv.db
+*.trace.db

@@ -1,0 +1,519 @@
+* {
+  box-sizing: border-box;
+}
+:root {
+  color-scheme: dark;
+  font:
+    14px 'Inter Variable',
+    sans-serif;
+  color: #e8e8ed;
+  background: #14151a;
+  --edge: #292a31;
+  --dim: #9697a6;
+  --accent: #a89dff;
+}
+body,
+h2,
+p {
+  margin: 0;
+}
+button,
+input,
+textarea {
+  color: inherit;
+  background: none;
+  border: 0;
+  font: inherit;
+  min-width: 0;
+}
+button {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+}
+button:hover {
+  background: #ffffff0b;
+  color: white;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+input,
+textarea {
+  width: 100%;
+  outline: none;
+}
+:focus-visible,
+label:focus-within,
+form:focus-within {
+  outline: 2px solid #978bff;
+  outline-offset: 1px;
+}
+input:focus-visible,
+textarea:focus-visible {
+  outline: none;
+}
+svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.7;
+  flex: none;
+}
+small,
+p,
+.muted {
+  color: var(--dim);
+  font-weight: 400;
+}
+small {
+  font-size: 12px;
+}
+p {
+  line-height: 1.6;
+  font-size: 13px;
+}
+strong {
+  font-weight: 590;
+}
+.shell {
+  height: 100dvh;
+  display: grid;
+  grid-template-columns: 208px 260px minmax(0, 1fr);
+  overflow: hidden;
+}
+nav,
+aside,
+main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+nav,
+aside {
+  padding: 0 10px 10px;
+  overflow: auto;
+  border-right: 1px solid var(--edge);
+}
+nav {
+  background: #101115;
+  color: #bebfc9;
+  gap: 3px;
+}
+aside {
+  background: #17181e;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  flex: none;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--edge);
+}
+header button:last-child {
+  margin-left: auto;
+  color: #bdbdc9;
+}
+nav header,
+aside header {
+  margin: 0 -10px 10px;
+  padding: 0 12px 0 18px;
+}
+nav header {
+  border-bottom: 0;
+  color: #f9f9fc;
+  font-size: 18px;
+  letter-spacing: -0.6px;
+}
+.mark {
+  background: #8474f9;
+  color: white;
+  width: 26px;
+  height: 26px;
+  padding: 3px;
+  border-radius: 8px;
+  stroke-width: 2.4;
+}
+nav button,
+.add {
+  min-height: 34px;
+}
+.selected,
+.active {
+  background: #ffffff0d;
+  color: #fff;
+}
+.selected svg,
+.add svg {
+  color: var(--accent);
+}
+.label {
+  font-size: 12px;
+  color: #9696a2;
+  padding: 24px 8px 6px;
+}
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  height: 34px;
+  width: 34px;
+  border-radius: 50%;
+  font-size: 12px;
+  letter-spacing: -0.3px;
+  font-weight: 620;
+  color: #e2dafd;
+  background: linear-gradient(140deg, #8264cc, #413372);
+  box-shadow: inset 0 0 0 1px #ffffff18;
+}
+.maya {
+  background: linear-gradient(135deg, #c8876b, #824161);
+  color: #ffe3d6;
+}
+.leo {
+  background: linear-gradient(135deg, #428f91, #244b61);
+  color: #cbfcf0;
+}
+.sofia {
+  background: linear-gradient(135deg, #818cd6, #414788);
+  color: #edeaff;
+}
+.noah {
+  background: #315996;
+}
+.iris {
+  background: #8e622f;
+}
+nav button:not(.profile) .avatar {
+  width: 18px;
+  height: 18px;
+  font-size: 8px;
+}
+.status {
+  margin-top: auto;
+  padding: 18px 10px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: #a3a3b0;
+}
+i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #9c8eff;
+}
+button i {
+  margin-left: auto;
+}
+.live {
+  background: #66d4ac;
+}
+.offline {
+  background: #f2ac69;
+}
+.profile {
+  border-top: 1px solid var(--edge);
+  border-radius: 0;
+  padding-top: 14px;
+  min-height: 58px;
+  color: #e8e8ed;
+}
+button span:not(.avatar),
+.row span:not(.avatar) {
+  flex: 1;
+  min-width: 0;
+}
+span small {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  margin-top: 4px;
+}
+label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #101115;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  color: var(--dim);
+  padding: 8px 10px;
+  font-size: 13px;
+}
+aside label {
+  margin: 4px 4px 10px;
+}
+label input {
+  color: #eee;
+}
+.filter {
+  color: #aaaab8;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.filter svg {
+  width: 14px;
+}
+.thread {
+  height: 56px;
+  flex: none;
+  gap: 9px;
+}
+.thread div {
+  display: flex;
+  align-items: end;
+  gap: 5px;
+  flex-direction: column;
+  height: 34px;
+}
+.thread div small {
+  font-size: 10px;
+}
+.thread div b {
+  border-radius: 20px;
+  background: #9d90ff;
+  color: #13151a;
+  font-size: 10px;
+  padding: 2px 5px;
+}
+.thread.active {
+  background: #2c2b3f;
+}
+.active small {
+  color: #babacb;
+}
+.add {
+  margin-top: auto;
+  color: #c3c3ce;
+}
+.empty {
+  padding: 20px 10px;
+}
+main {
+  background: #191a20;
+}
+main header .avatar {
+  width: 28px;
+  height: 28px;
+  font-size: 10px;
+}
+.history {
+  flex: 1;
+  overflow: auto;
+  padding: 26px clamp(16px, 3vw, 50px) 18px;
+  scrollbar-width: thin;
+}
+.intro {
+  padding: 4px 0 8px;
+}
+.intro .avatar {
+  width: 52px;
+  height: 52px;
+  font-size: 17px;
+}
+h2 {
+  margin: 12px 0 5px;
+  font-size: 20px;
+  letter-spacing: -0.45px;
+}
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #aaaab9;
+  font-size: 11px;
+  margin: 20px 0 24px;
+}
+.divider:after,
+.divider:before {
+  content: '';
+  height: 1px;
+  background: var(--edge);
+  flex: 1;
+}
+article {
+  display: flex;
+  gap: 12px;
+  margin-top: 22px;
+}
+article.follow {
+  margin: 4px 0 0 46px;
+}
+article > div {
+  min-width: 0;
+}
+.author {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+.author small {
+  font-size: 11px;
+}
+em {
+  font-size: 10px;
+  font-style: normal;
+  background: #35314d;
+  color: #c1baff;
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+.body {
+  line-height: 1.55;
+  color: #d4d4dd;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+footer {
+  padding: 12px clamp(12px, 2vw, 32px) 22px;
+}
+form {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+  background: #212229;
+  border: 1px solid #383944;
+  border-radius: 10px;
+  padding: 9px;
+}
+textarea {
+  padding: 6px 8px;
+  resize: none;
+  line-height: 21px;
+  max-height: 180px;
+  field-sizing: content;
+}
+.primary {
+  background: #7965eb;
+  color: white;
+}
+.primary:hover {
+  background: #8d7bf7;
+}
+.splash {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 100dvh;
+}
+dialog {
+  color: inherit;
+  padding: 0;
+  background: #1c1d24;
+  border: 1px solid #3a3c46;
+  border-radius: 12px;
+  width: min(460px, 95vw);
+  box-shadow: 0 20px 80px #0007;
+}
+dialog::backdrop {
+  background: #08090d99;
+}
+section {
+  padding: 16px;
+}
+section p,
+footer p {
+  padding: 8px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 6px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.row button {
+  background: #ffffff09;
+}
+.notice {
+  position: fixed;
+  top: 60px;
+  right: 12px;
+  padding: 8px 14px;
+  background: #3e312b;
+  border-radius: 6px;
+}
+.mobile {
+  display: none;
+}
+@media (max-width: 960px) {
+  .shell {
+    grid-template-columns: 260px minmax(0, 1fr);
+  }
+  nav {
+    display: none;
+  }
+  .menu nav {
+    display: flex;
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: 230px;
+    box-shadow: 0 0 0 100vw #0007;
+    z-index: 1;
+  }
+  aside .mobile,
+  nav .mobile {
+    display: flex;
+  }
+}
+@media (max-width: 700px) {
+  .shell {
+    display: flex;
+  }
+  aside,
+  main {
+    width: 100%;
+  }
+  .shell:not(.reading) main,
+  .reading aside {
+    display: none;
+  }
+  .mobile {
+    display: flex;
+  }
+  main header {
+    padding: 0 6px;
+    gap: 6px;
+  }
+  main header small {
+    display: none;
+  }
+  button,
+  nav button,
+  .add {
+    min-height: 44px;
+  }
+  header button,
+  form button {
+    min-width: 44px;
+    justify-content: center;
+  }
+  footer {
+    padding-bottom: 12px;
+  }
+  input,
+  textarea {
+    font-size: 16px;
+  }
+  .row span:not(.avatar) {
+    min-width: 84px;
+  }
+}

@@ -1,0 +1,870 @@
+/* A single navigation row, a full-height dock, and one conversation. */
+.shell.horizontal-shell.avatar-rail-layout.floating {
+  --dock: 82px;
+  --outside: clamp(18px, 2.4vw, 42px);
+  --gap: clamp(20px, 3.7vw, 64px);
+  padding: 0 var(--outside) var(--outside);
+  grid-template-columns: var(--dock) minmax(0, 1fr);
+  grid-template-rows: 78px minmax(0, 1fr);
+  column-gap: var(--gap);
+  background: radial-gradient(ellipse at 18% 0, var(--mist), transparent 64%), var(--canvas);
+}
+.shell.floating.avatar-rail-layout.expanded {
+  --dock: clamp(280px, 26vw, 370px);
+  --gap: 28px;
+}
+.shell.floating.avatar-rail-layout.focus-mode {
+  --dock: 0px;
+  --gap: 0px;
+}
+.floating.horizontal-shell.shell .top-navigation {
+  background: none;
+  border: none;
+  box-shadow: none;
+  color: var(--ink);
+  gap: 12px;
+  padding: 0;
+}
+.floating .top-navigation .primary-links {
+  justify-content: flex-end;
+  gap: 3px;
+  padding: 0;
+}
+.floating .primary-links button {
+  color: var(--ink);
+  gap: 8px;
+  padding: 10px;
+  font-size: 13px;
+}
+.floating .top-navigation .profile,
+.floating .theme-switch {
+  background: none;
+  box-shadow: none;
+  border: 0;
+  padding: 0;
+  min-width: 38px;
+  justify-content: center;
+  color: var(--ink);
+}
+.floating .theme-switch:hover,
+.floating button[aria-expanded='true'],
+.floating button[aria-pressed='true'] {
+  background: var(--wash);
+}
+.floating .top-navigation .profile .avatar {
+  width: 36px;
+  height: 36px;
+}
+.floating .top-navigation svg:not(.mark) {
+  width: 19px;
+  height: 19px;
+}
+.floating .top-navigation .mark {
+  width: 34px;
+  height: 34px;
+  transform: rotate(-7deg);
+  color: white;
+}
+.floating .top-navigation header b {
+  font-size: 25px;
+}
+.floating .top-navigation .status {
+  width: 10px;
+  display: flex;
+  padding: 0;
+}
+.floating .primary-links em {
+  color: var(--on-primary);
+  background: var(--bubble);
+  font-size: 11px;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.shell.horizontal-shell.avatar-rail-layout.floating > .conversation-dock {
+  grid-row: 2;
+  height: 100%;
+  overflow: visible;
+  min-height: 0;
+  max-height: 100%;
+  padding: 14px 8px;
+  border-radius: 29px;
+  background: var(--panel);
+  box-shadow: var(--lift);
+  border: 1px solid var(--edge);
+}
+.floating.focus-mode > aside[hidden] {
+  display: none !important;
+}
+.floating .avatar-strip {
+  gap: 8px;
+  flex: 1;
+}
+.floating .avatar-scroll {
+  flex: 1;
+  overflow-anchor: none;
+  min-height: 0;
+  gap: 9px;
+  padding: 3px 0 9px;
+  scrollbar-width: none;
+}
+.floating .avatar-scroll:has(+ .pin-divider) {
+  flex: 0 0 auto;
+  max-height: calc(50% - 40px);
+  padding-bottom: 3px;
+}
+.floating .pin-divider {
+  flex: none;
+  width: calc(100% - 10px);
+  margin: 0 auto;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--dim) 40%, transparent);
+}
+.floating .avatar-conversation,
+.floating .thread {
+  width: 100%;
+  min-height: 57px;
+  height: auto;
+}
+.floating .thread {
+  padding: 0;
+  align-items: center;
+  justify-content: center;
+}
+.floating .thread.active {
+  background: transparent;
+  box-shadow: none;
+}
+.floating .avatar-conversation::before {
+  display: none;
+}
+.floating:not(.expanded) .thread.active .avatar-ring {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.floating .avatar-ring {
+  border-radius: 17px;
+}
+.floating .avatar {
+  box-shadow:
+    inset 0 1px 0 #ffffff4a,
+    0 2px 5px #0001;
+}
+.floating .preview-trigger {
+  top: 39px;
+  right: 0;
+}
+.dock-create {
+  position: relative;
+  display: flex;
+  flex: none;
+  justify-content: center;
+  border-top: 1px solid var(--edge);
+  padding-top: 12px;
+}
+.floating .create-trigger {
+  width: 44px;
+  height: 44px;
+  justify-content: center;
+  border-radius: 14px;
+  background: var(--bubble);
+  color: var(--on-primary);
+  box-shadow: var(--button);
+}
+.floating .create-trigger svg {
+  width: 22px;
+  height: 22px;
+}
+.floating .create-trigger:hover,
+.floating .create-trigger[aria-expanded='true'] {
+  color: var(--accent);
+  background: var(--wash);
+}
+.create-options {
+  position: absolute;
+  left: calc(50% + 22px);
+  bottom: 0;
+  padding-left: 32px;
+  z-index: 2;
+}
+.create-options > div {
+  background: var(--raised);
+  padding: 6px;
+  border: 1px solid var(--edge);
+  box-shadow: 0 8px 28px var(--shade);
+  border-radius: 16px;
+  width: 178px;
+}
+.floating .create-options button {
+  width: 100%;
+  min-height: 44px;
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  box-shadow: none;
+}
+.floating .create-options button svg {
+  color: var(--accent);
+}
+.floating .create-options button:is(:hover, :focus-visible) {
+  background: var(--wash);
+}
+.expanded .create-options {
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 44px;
+  padding: 0 0 10px;
+}
+.floating .dock-empty {
+  font-size: 10px;
+  max-width: 100%;
+  padding: 10px 1px;
+}
+.floating:not(.expanded) .dock-empty span {
+  font-size: 0;
+}
+.floating:not(.expanded) .dock-empty span:after {
+  content: 'No chats';
+  font-size: 10px;
+}
+.shell.horizontal-shell.avatar-rail-layout.floating.expanded > .conversation-dock {
+  align-self: start;
+  padding: 18px 15px;
+  max-height: 100%;
+  border-radius: 24px;
+  overflow-y: auto;
+}
+.floating.expanded .conversation-controls {
+  display: flex;
+  flex-direction: column;
+  padding: 0 0 12px;
+  gap: 12px;
+  background: transparent;
+  border: none;
+  flex: none;
+}
+.floating .dock-title {
+  display: flex;
+  width: 100%;
+  gap: 4px;
+}
+.floating .dock-title strong {
+  font-size: 19px;
+  margin-right: auto;
+}
+.floating .dock-title button {
+  padding: 7px;
+}
+.floating.expanded .conversation-search {
+  width: 100%;
+  margin: 0;
+  min-height: 40px;
+}
+.floating.expanded .conversation-tabs {
+  width: 100%;
+  display: flex;
+  padding: 0;
+  gap: 4px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  justify-content: flex-start;
+}
+.floating .conversation-tabs button {
+  font-size: 12px;
+  padding: 8px 6px;
+  min-height: 34px;
+}
+.floating.expanded .conversation-tabs .selected {
+  box-shadow: none;
+  background: var(--wash);
+  color: var(--accent);
+}
+.floating.expanded .avatar-scroll {
+  gap: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
+  min-height: 68px;
+}
+.floating.expanded .thread {
+  display: flex;
+  flex-direction: row;
+  padding: 6px 9px;
+  gap: 8px;
+  min-height: 61px;
+}
+.floating.expanded .thread.active {
+  background: var(--wash);
+}
+.floating.expanded .thread .avatar {
+  width: 38px;
+  height: 38px;
+}
+.floating.expanded .thread .avatar-name {
+  min-width: 0;
+  flex: 1;
+  font-size: 13px;
+  font-weight: 610;
+  text-align: left;
+  color: var(--ink);
+  line-height: 1.4;
+}
+.floating .thread .avatar-name small {
+  font-size: 11px;
+  color: var(--dim);
+}
+.floating .conversation-search input:focus-visible {
+  outline: none;
+}
+.floating .thread time {
+  font-size: 10px;
+  color: var(--dim);
+  flex: none;
+}
+.shell.horizontal-shell.avatar-rail-layout.floating > main {
+  grid-row: 2;
+  --reading-gutter: 0px;
+  background: none;
+  padding: 0;
+  min-height: 0;
+}
+.floating .conversation-header {
+  background: none;
+  gap: 6px;
+  padding: 0 0 16px;
+  height: 64px;
+  border-color: var(--edge);
+}
+.floating .conversation-header .avatar {
+  width: 43px;
+  height: 43px;
+}
+.shell.floating .conversation-header .conversation-heading {
+  display: block;
+  min-width: 0;
+  text-align: left;
+  color: var(--ink);
+  padding: 6px;
+  overflow: hidden;
+}
+.floating .conversation-heading strong {
+  font-size: 19px;
+  letter-spacing: -0.55px;
+}
+.floating .conversation-heading small {
+  font-size: 12px;
+}
+.floating .conversation-header .pin svg {
+  transform: rotate(30deg);
+}
+.floating .history {
+  padding: 22px 6px 18px;
+  margin-inline: -6px;
+}
+.floating .divider {
+  font-size: 11px;
+  margin-bottom: 26px;
+  justify-content: center;
+}
+.floating .divider::after,
+.floating .divider::before {
+  display: none;
+}
+.floating article {
+  align-items: flex-end;
+  margin-top: 26px;
+  gap: 12px;
+}
+.floating article .avatar {
+  width: 35px;
+  height: 35px;
+}
+.floating article.follow {
+  margin: 9px 47px 0;
+}
+.floating article time {
+  color: var(--dim);
+  font-size: 11px;
+  margin-bottom: 4px;
+  flex: none;
+}
+.floating .body {
+  font-size: 15px;
+  padding: 13px 18px;
+  border-radius: 17px 17px 17px 5px;
+  line-height: 1.5;
+  box-shadow: 0 5px 12px var(--shade);
+}
+.floating .mine .body {
+  border-radius: 17px 17px 5px 17px;
+  box-shadow: 0 4px 10px var(--shade);
+}
+.shell.floating footer {
+  padding: 0;
+  background: none;
+}
+.floating footer form {
+  border-radius: 21px;
+  border: 0;
+  background: var(--raised);
+  box-shadow: var(--lift);
+  padding: 12px;
+  align-items: center;
+}
+.floating footer form .primary {
+  border-radius: 14px;
+  width: auto;
+  min-width: 42px;
+  min-height: 42px;
+  flex: none;
+}
+.floating footer form .primary:disabled {
+  opacity: 0.7;
+}
+.floating footer .attach {
+  padding: 9px;
+  color: var(--accent);
+  flex: none;
+}
+.floating footer textarea {
+  max-height: 20dvh;
+  padding-inline: 3px;
+}
+.floating .composer-hint {
+  display: none;
+}
+.floating .typing-dots {
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 0 3px;
+}
+.floating .typing-indicator {
+  font-size: 12px;
+}
+.floating .typing-status {
+  padding-bottom: 12px;
+}
+dialog.account-menu,
+dialog.drawer {
+  position: fixed;
+  inset: 76px 22px auto auto;
+  margin: 0;
+  max-height: calc(100dvh - 94px);
+  box-shadow: 0 15px 50px #061d2926;
+  background: var(--raised);
+  width: min(365px, calc(100vw - 28px));
+}
+dialog.account-menu {
+  width: min(275px, calc(100vw - 28px));
+}
+dialog.account-menu::backdrop,
+dialog.drawer::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+}
+.account-menu header {
+  position: absolute;
+  right: 12px;
+  top: 14px;
+  padding: 0;
+  height: 36px;
+  border: 0;
+  background: transparent;
+}
+.account-menu header strong {
+  display: none;
+}
+.account-menu section {
+  padding: 14px 18px;
+}
+.account-menu .account-summary {
+  padding: 6px 34px 14px 5px;
+  background: none;
+  box-shadow: none;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+.account-menu section > button {
+  width: 100%;
+  min-height: 42px;
+}
+.account-menu section > button svg,
+.drawer section > button svg {
+  color: var(--accent);
+}
+.account-menu hr {
+  border: 0;
+  border-top: 1px solid var(--edge);
+}
+.drawer .row {
+  padding-inline: 0;
+}
+.drawer .row button {
+  font-size: 12px;
+}
+.drawer .member-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  gap: 8px 12px;
+}
+.drawer .member-row > span:nth-child(2) {
+  grid-column: 2 / -1;
+  overflow-wrap: anywhere;
+}
+.drawer .member-row > button:first-of-type {
+  grid-column: 2;
+  justify-self: start;
+}
+.drawer section > button {
+  width: 100%;
+}
+@media (min-width: 1100px) {
+  .floating:has(.account-menu[open]):not(.expanded) main {
+    padding-right: 302px !important;
+  }
+  .floating.inspecting:not(.expanded) main {
+    padding-right: 390px !important;
+  }
+}
+
+/* Media and shared issue cards */
+.floating > .notice {
+  top: 50%;
+  right: 50%;
+  transform: translate(50%, -50%);
+  width: max-content;
+  background: var(--raised);
+  border-color: var(--edge);
+  color: var(--danger);
+}
+.floating .conversation-controls .mobile-call-link {
+  display: none;
+}
+.call-bar,
+.feeds,
+.staged,
+.ticket > span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.call-bar {
+  background: var(--wash);
+  padding: 10px 14px;
+  border-radius: 16px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+.call-bar > :first-child {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+.call-bar .share {
+  background: var(--raised);
+}
+.call-bar .end {
+  background: #b13640;
+  color: white;
+}
+.call-error {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+.active-call {
+  min-height: 0;
+  max-height: 45dvh;
+  overflow: auto;
+  flex: none;
+}
+.feeds {
+  position: relative;
+  justify-content: center;
+}
+.feeds video {
+  background: #0b191b;
+  max-height: 29dvh;
+  width: 100%;
+  border-radius: 15px;
+}
+.feeds:not(.receiving) .remote-feed,
+.feeds:not(.receiving) .maximize {
+  display: none;
+}
+.feeds.receiving .local-feed {
+  position: absolute;
+  right: 12px;
+  top: 10px;
+  width: 20%;
+  max-height: 12dvh;
+}
+.feeds .maximize {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  background: #152126cc;
+  color: white;
+}
+.remote-feed:fullscreen {
+  max-height: none;
+  object-fit: contain;
+}
+.ticket {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 100%;
+  width: 345px;
+  background: var(--raised);
+  padding: 18px;
+  border: 1px solid var(--edge);
+  border-radius: 17px;
+  color: var(--ink);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  box-shadow: var(--button);
+}
+.ticket:hover {
+  border-color: var(--accent);
+}
+.ticket > span {
+  font-size: 13px;
+  color: var(--dim);
+  flex-wrap: wrap;
+}
+.ticket > span svg:last-child {
+  margin-left: auto;
+}
+.ticket b {
+  font-size: 12px;
+  color: var(--accent);
+  background: var(--wash);
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+.ticket strong {
+  font-size: 16px;
+}
+.staged {
+  flex: 1;
+  min-width: 0;
+  max-height: 22dvh;
+  overflow: auto;
+}
+.staged .ticket {
+  box-shadow: none;
+  min-width: 0;
+  padding: 10px;
+}
+.staged button {
+  flex: none;
+}
+@media (max-width: 980px) {
+  .floating article time {
+    display: none;
+  }
+  .floating.expanded .conversation-header {
+    gap: 1px;
+  }
+  .call-bar button span {
+    display: none;
+  }
+  .call-bar {
+    gap: 3px;
+    padding: 6px;
+  }
+}
+@media (max-width: 760px) {
+  .shell.horizontal-shell.avatar-rail-layout.floating {
+    --outside: 10px;
+    --gap: 12px;
+    --dock: 62px;
+    grid-template-rows: 62px minmax(0, 1fr);
+  }
+  .floating.shell.horizontal-shell .top-navigation {
+    gap: 3px;
+    padding: 0;
+  }
+  .floating .top-navigation header {
+    display: flex;
+  }
+  .floating .top-navigation header b,
+  .floating .top-navigation .status {
+    display: none;
+  }
+  .floating .top-navigation .primary-links {
+    gap: 0;
+    justify-content: space-evenly;
+  }
+  .floating .top-navigation .primary-links button {
+    padding: 8px;
+    min-width: 38px;
+    position: relative;
+  }
+  .floating .primary-links button > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .floating .primary-links button em {
+    position: absolute;
+    top: 0;
+    right: 0;
+    font-size: 9px;
+  }
+  .floating .top-navigation .profile {
+    min-width: 34px;
+  }
+  .floating .top-navigation .profile .avatar {
+    width: 31px;
+    height: 31px;
+  }
+  .floating .top-navigation .mark {
+    width: 30px;
+    height: 30px;
+  }
+  .shell.horizontal-shell.avatar-rail-layout.floating > .conversation-dock {
+    padding: 10px 2px;
+    border-radius: 21px;
+  }
+  .shell.horizontal-shell.avatar-rail-layout.floating.expanded {
+    grid-template-columns: 100%;
+  }
+  .shell.horizontal-shell.avatar-rail-layout.floating.expanded > main {
+    display: none;
+  }
+  .floating .conversation-controls .mobile-call-link {
+    display: flex;
+    justify-content: center;
+    width: 100%;
+  }
+  .shell.horizontal-shell.avatar-rail-layout.floating.expanded > .conversation-dock {
+    height: 100%;
+    width: 100%;
+  }
+  .shell.floating.focus-mode {
+    grid-template-columns: 0 minmax(0, 1fr) !important;
+    column-gap: 0 !important;
+  }
+  .floating .avatar-scroll {
+    gap: 4px;
+  }
+  .floating .avatar-conversation,
+  .floating .thread {
+    width: 100%;
+    min-height: 53px;
+  }
+  .floating .conversation-header {
+    height: 58px;
+    padding-bottom: 8px;
+    gap: 1px;
+  }
+  .floating .conversation-header .avatar {
+    height: 31px;
+    width: 31px;
+  }
+  .shell.floating .conversation-header button {
+    min-width: 35px;
+    padding: 5px;
+  }
+  .floating .conversation-heading strong {
+    font-size: 14px;
+  }
+  .floating .conversation-heading small {
+    font-size: 10px;
+  }
+  .floating .message-content {
+    max-width: calc(100% - 38px);
+  }
+  .floating .follow .message-content {
+    max-width: 100%;
+  }
+  .floating article {
+    gap: 7px;
+    margin-top: 18px;
+  }
+  .floating article.follow {
+    margin-inline: 35px;
+  }
+  .floating article .avatar {
+    width: 28px;
+    height: 28px;
+  }
+  .floating .body {
+    font-size: 14px;
+    padding: 10px 12px;
+  }
+  .floating .ticket {
+    padding: 10px;
+  }
+  .floating footer form {
+    padding: 7px;
+    gap: 4px;
+    border-radius: 16px;
+  }
+  .floating footer textarea {
+    font-size: 16px;
+  }
+  .floating footer .attach {
+    padding: 6px;
+  }
+  dialog.account-menu,
+  dialog.drawer {
+    inset: 60px 10px auto auto;
+    max-height: calc(100dvh - 75px);
+  }
+  dialog.drawer::backdrop {
+    background: #06101860;
+  }
+  .call-bar > :first-child {
+    width: 100%;
+  }
+  .call-bar button {
+    min-height: 38px;
+    padding: 7px;
+  }
+  .floating .preview-trigger {
+    right: 0;
+    top: 32px;
+    width: 21px;
+    height: 20px;
+    min-height: 20px;
+  }
+}
+@media (max-width: 405px) {
+  .floating:not(.focus-mode) .conversation-header .avatar {
+    display: none;
+  }
+  .shell.floating .conversation-header button {
+    min-width: 32px;
+    padding: 4px;
+  }
+}
+@media (max-height: 540px) {
+  .shell.horizontal-shell.avatar-rail-layout.floating {
+    grid-template-rows: 46px minmax(0, 1fr);
+    padding-bottom: 6px;
+  }
+  .floating .conversation-header {
+    height: 44px;
+    padding: 0;
+  }
+  .floating .conversation-header .avatar {
+    height: 32px;
+    width: 32px;
+  }
+  .floating .typing-status:empty {
+    display: none;
+  }
+  .floating footer form {
+    padding-block: 4px;
+  }
+}

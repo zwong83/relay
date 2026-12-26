@@ -12,7 +12,7 @@ export default defineConfig({
       env: {
         RELAY_CONTENT_KEY: randomUUID(),
         RELAY_INVITES:
-          'alex@relay.test,maya@relay.test,noah@relay.test,iris@relay.test,taylor@relay.test',
+          'alex@relay.test,maya@relay.test,noah@relay.test,iris@relay.test,taylor@relay.test,fran@relay.test,liam@relay.test',
         SPRING_DATASOURCE_URL:
           process.env.RELAY_TEST_POSTGRES === 'yes'
             ? 'jdbc:postgresql://127.0.0.1:4323/relay_test'

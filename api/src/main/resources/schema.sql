@@ -61,6 +61,7 @@ create table if not exists positions (
   reader varchar(30) references accounts, channel varchar(80), seen bigint not null,
   primary key(reader,channel)
 );
+alter table positions add column if not exists pinned_at bigint not null default 0;
 create table if not exists tickets (
   ref varchar(40) primary key, kind text not null, reporter varchar(30) references accounts,
   target text not null, category text not null, evidence text not null,

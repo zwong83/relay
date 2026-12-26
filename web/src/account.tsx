@@ -1,6 +1,16 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { AudioLines, ArrowRight, Mail, ShieldCheck, Monitor, LogOut } from 'lucide-react'
+import {
+  ArrowRight,
+  Mail,
+  ShieldCheck,
+  Monitor,
+  LogOut,
+  MessageCircle,
+  UsersRound,
+  ArrowUpRight,
+} from 'lucide-react'
 import { call, logout, when, cleanDrafts, type Self, type Info, type Device } from './api'
+import { Avatar, RelayMark } from './brand'
 export type Data = Record<string, string>
 export function Action({
   label,
@@ -190,24 +200,64 @@ export function Access({ info, refresh }: { info: Info; refresh: () => void }) {
     <div className="access">
       <div className="welcome">
         <div className="brand">
-          <AudioLines className="mark" />
+          <RelayMark className="mark" />
           Relay
         </div>
-        <div className="signal" aria-hidden="true">
-          {[22, 35, 66, 40, 90, 55, 28, 70, 100, 57, 29, 49, 32, 18].map((n, i) => (
-            <i key={i} style={{ height: n + '%' }} />
-          ))}
+        <div className="connection-art" aria-hidden="true">
+          <div className="art-orbit art-orbit-one" />
+          <div className="art-orbit art-orbit-two" />
+          <div className="art-orbit art-orbit-three" />
+          <div className="art-core">
+            <RelayMark />
+          </div>
+          <span className="art-node node-one">J</span>
+          <span className="art-node node-two">M</span>
+          <span className="art-node node-three">
+            <UsersRound />
+          </span>
+          <div className="art-note note-one">
+            <MessageCircle />
+            <span>
+              A little hello.<small>A whole lot of connection.</small>
+            </span>
+          </div>
+          <div className="art-note note-two">
+            <span className="note-dot" />
+            <span>Good company. Great conversations.</span>
+          </div>
+          <span className="art-caption">Closer, even from here.</span>
         </div>
         <div className="promise">
+          <span className="eyebrow">Your people. Your space.</span>
           <h1>
-            Pick up where
+            Stay in the
             <br />
-            you left off.
+            <span>conversation.</span>
           </h1>
-          <p>Direct messages and private groups, together in Relay.</p>
+          <p>
+            For the quick hellos and the long catch-ups.
+            <br />
+            Bring your people a little closer.
+          </p>
+          <div className="welcome-tags">
+            <span>
+              <MessageCircle />
+              Direct messages
+            </span>
+            <span>
+              <UsersRound />
+              Private groups
+            </span>
+          </div>
         </div>
       </div>
       <div className="entry">
+        <div className="entry-overline">
+          <span className="entry-symbol">
+            <RelayMark />
+          </span>{' '}
+          A space to connect <ArrowUpRight />
+        </div>
         <h2>
           {login
             ? 'Welcome back'
@@ -220,7 +270,7 @@ export function Access({ info, refresh }: { info: Info; refresh: () => void }) {
         <p>
           {note ||
             (login
-              ? 'Sign in to Relay to continue.'
+              ? 'Your conversations are right where you left them.'
               : page === 'Register'
                 ? 'Use the email address on your invitation.'
                 : page === 'Restore'
@@ -307,15 +357,31 @@ export function Access({ info, refresh }: { info: Info; refresh: () => void }) {
   )
 }
 
-export function Settings({ user, refresh }: { user: Self; refresh: () => void }) {
+export function Settings({
+  user,
+  refresh,
+  initialPage,
+}: {
+  user: Self
+  refresh: () => void
+  initialPage: string
+}) {
   const [items, list] = useState<Device[]>([])
   const load = () => call<Device[]>('account/devices').then(list)
   useEffect(() => {
     void load().catch(() => {})
   }, [])
-  const [page, set] = useState('Profile')
+  const [page, set] = useState(initialPage)
   return (
     <>
+      <div className="account-summary">
+        <Avatar name={user.display_name} image={user.avatar} />
+        <div>
+          <strong>{user.display_name}</strong>
+          <p>@{user.handle}</p>
+        </div>
+        <span className="account-badge">Personal account</span>
+      </div>
       <div className="tabs">
         {['Profile', 'Devices', 'Security', 'Delete'].map((x) => (
           <button key={x} className={x === page ? 'selected' : ''} onClick={() => set(x)}>

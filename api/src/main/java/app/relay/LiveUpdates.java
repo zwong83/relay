@@ -16,6 +16,8 @@ class LiveUpdates {
 
   record Revoked(String handle) {}
 
+  record Typing(String... handles) {}
+
   private final String base;
   private final ConcurrentHashMap<String, UUID> topics = new ConcurrentHashMap<>();
   private final HttpClient client =
@@ -45,8 +47,21 @@ class LiveUpdates {
   }
 
   private void signal(UUID active) {
+    signal(active, "refresh");
+  }
+
+  @TransactionalEventListener
+  public void typing(Typing event) {
+    if (base.isBlank()) return;
+    for (String handle : event.handles()) {
+      UUID active = topics.get(handle);
+      if (active != null) signal(active, "typing");
+    }
+  }
+
+  private void signal(UUID active, String kind) {
     var request =
-        HttpRequest.newBuilder(URI.create(base + "/refresh/" + active))
+        HttpRequest.newBuilder(URI.create(base + "/" + kind + "/" + active))
             .timeout(Duration.ofSeconds(2))
             .POST(HttpRequest.BodyPublishers.noBody())
             .build();

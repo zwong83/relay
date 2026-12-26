@@ -120,6 +120,22 @@ class ChatTest {
   }
 
   @Test
+  void checkingAnUncertainSendNeverWritesOrDisclosesAnotherSendersReceipt() throws Exception {
+    connect();
+    var msg = message("receipt test");
+    String path = "threads/ben/messages/" + msg.get("requestId");
+    assertFalse(api(A, path, null, 200).get("accepted").asBoolean());
+    assertFalse(s.exists("posts where author=?", A));
+    postAs(A, "threads/ben/messages", msg);
+    assertTrue(api(A, path, null, 200).get("accepted").asBoolean());
+    assertFalse(
+        api(B, "threads/alf/messages/" + msg.get("requestId"), null, 200)
+            .get("accepted")
+            .asBoolean());
+    api(C, path, null, 409);
+  }
+
+  @Test
   void retryAndReadPositions() throws Exception {
     connect();
     var msg = message("same");

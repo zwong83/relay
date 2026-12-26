@@ -169,6 +169,20 @@ where p.room=? and p.ended is null order by a.handle
     return Map.of("self", self, "threads", threads, "invites", invites, "topic", live.topic(me));
   }
 
+  @GetMapping("/threads/{peer}/messages/{requestId}")
+  Map<String, Boolean> receipt(@PathVariable String peer, @PathVariable UUID requestId) {
+    var me = s.me();
+    var w = access(me, peer, false);
+    return Map.of(
+        "accepted",
+        s.exists(
+            "posts where channel=? and author=? and request_id=? and id>?",
+            w.channel,
+            me,
+            requestId.toString(),
+            w.since));
+  }
+
   @PostMapping("/threads/{peer}/messages")
   void send(@PathVariable String peer, @RequestBody Submission input) {
     String me = s.me();

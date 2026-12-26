@@ -57,6 +57,29 @@ test('Verified contacts, direct chat and group membership periods', async ({
   await expect(b.locator('article')).toHaveCount(1)
   await send(b, 'Yes, see you then!')
   await expect(a.locator('article').last()).toContainText('Yes, see you then!')
+  await a.route('**/api/threads/maya/messages', (route) => route.abort(), { times: 1 })
+  await a.getByRole('textbox', { name: 'Message', exact: true }).fill('Checking delivery')
+  await a.getByRole('button', { name: 'Send', exact: true }).click()
+  await a.getByRole('button', { name: 'Check status' }).click()
+  await expect(a.getByText(/No confirmation yet/)).toBeVisible()
+  await expect(a.locator('article')).toHaveCount(2)
+  await a.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(b.locator('article')).toHaveCount(3)
+  await expect(a.locator('article')).toHaveCount(3)
+  await a.route('**/api/inbox', (route) => route.abort())
+  for (let i = 0; i < 52; i++) {
+    const response = await b.request.post('/api/threads/alex/messages', {
+      headers,
+      data: { body: 'Missed ' + i, requestId: randomUUID() },
+    })
+    expect(response.ok()).toBeTruthy()
+  }
+  await a.unroute('**/api/inbox')
+  await a.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(a.locator('article').last()).toContainText('Missed 51')
+  await a.getByRole('button', { name: 'Load earlier unread messages' }).click()
+  await expect(a.locator('article')).toHaveCount(55)
+  await expect(a.locator('article').nth(3)).toContainText('Missed 0')
   await a.getByRole('button', { name: 'New group' }).click()
   await a.getByLabel('Group name').fill('Photo walk')
   await a.getByText('Create group', { exact: true }).click()

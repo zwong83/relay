@@ -109,9 +109,17 @@ function Conversation({
   const key = 'relay.draft.' + JSON.stringify([me, peer, thread.period_id])
   const [history, extend] = useState<Message[]>([])
   const previousPage = useRef(messages)
+  const windowVersion = useRef(0)
   useEffect(() => {
     const earlier = previousPage.current
     previousPage.current = messages
+    // A reconnect can jump past an entire page. Only merge overlapping pages.
+    if (earlier.length && (!messages.length || earlier.at(-1)!.id < messages[0].id)) {
+      windowVersion.current++
+      extend([])
+      atEnd(false)
+      return
+    }
     if (messages.length === 50 && earlier.length && earlier[0].id < messages[0].id) {
       extend((items) => [...items, ...earlier.filter((m) => m.id < messages[0].id)])
     }
@@ -121,9 +129,11 @@ function Conversation({
   const combined = [...history.filter((m) => m.id < (messages[0]?.id ?? 0)), ...messages]
   async function older() {
     const el = scroll.current!
+    const version = windowVersion.current
     setLoading(true)
     try {
       const more = await call<Message[]>('threads/' + peer + '?before=' + combined[0].id)
+      if (version !== windowVersion.current) return
       const previous = el.scrollHeight
       extend((old) => [...more, ...old])
       atEnd(more.length < 50)
@@ -188,8 +198,32 @@ function Conversation({
     }
   }, [last?.id, thread.seen, me, peer, refresh, needsHistory])
 
+  const [checking, setChecking] = useState(false)
+  const [receipt, setReceipt] = useState('')
+  async function checkReceipt() {
+    if (!retry || busy || checking) return
+    setChecking(true)
+    setError('')
+    try {
+      const result = await call<{ accepted: boolean }>(
+        'threads/' + peer + '/messages/' + retry.requestId,
+      )
+      if (result.accepted) {
+        pending(null)
+        edit('')
+        refresh()
+      } else {
+        setReceipt('No confirmation yet. Retry uses the same message ID.')
+      }
+    } catch {
+      setReceipt('Status unavailable. Check again when connected.')
+    } finally {
+      setChecking(false)
+    }
+  }
   async function send() {
-    if (!draft.trim() || busy) return
+    if (!draft.trim() || busy || checking) return
+    setReceipt('')
     const input = retry ?? { body: draft, requestId: crypto.randomUUID() }
     setError('')
     setBusy(true)
@@ -272,7 +306,12 @@ function Conversation({
       <footer>
         {error && <p role="alert">{error}</p>}
         {retry && !busy && (
-          <p role="status">Unconfirmed · Retry to check this send without duplicating it.</p>
+          <p role="status">
+            {receipt || 'Unconfirmed. Check whether Relay received your message.'}
+            <button disabled={checking} onClick={checkReceipt}>
+              {checking ? 'Checking…' : 'Check status'}
+            </button>
+          </p>
         )}
         {state === 'connected' ? (
           <form
@@ -298,7 +337,7 @@ function Conversation({
             <button
               className="primary"
               aria-label={retry ? 'Retry' : 'Send'}
-              disabled={!draft.trim() || busy}
+              disabled={!draft.trim() || busy || checking}
             >
               {busy ? 'Sending…' : retry ? 'Retry' : <SendHorizontal />}
             </button>

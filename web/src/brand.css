@@ -620,7 +620,7 @@ dialog::backdrop {
 }
 .password-checks li {
   display: grid;
-  grid-template-columns: 15px 1fr auto;
+  grid-template-columns: 15px 1fr;
   gap: 8px;
   align-items: center;
   padding: 3px 0;
@@ -643,10 +643,6 @@ dialog::backdrop {
 }
 .password-match[data-match='false'] {
   color: var(--danger);
-}
-.password-checks strong {
-  font-size: 11px;
-  font-weight: 550;
 }
 .password-checks .met {
   color: var(--success);

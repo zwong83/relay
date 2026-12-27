@@ -194,9 +194,12 @@ function NewPasswordFields() {
           <ul>
             {rules.map(({ label, met }) => (
               <li key={label} className={met ? 'met' : undefined}>
-                {met ? <CircleCheck aria-hidden="true" /> : <Circle aria-hidden="true" />}
+                {met ? (
+                  <CircleCheck role="img" aria-label="Met" />
+                ) : (
+                  <Circle role="img" aria-label="Not met" />
+                )}
                 <span>{label}</span>
-                <strong>{met ? 'Met' : 'Not met'}</strong>
               </li>
             ))}
           </ul>

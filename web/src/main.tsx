@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import {
   Ban,
   Check,
+  ChevronDown,
   ArrowUpRight,
   Sparkles,
   Ellipsis,
@@ -25,11 +26,31 @@ import {
   UserPlus,
   UsersRound,
   X,
+  Paperclip,
+  Image,
+  File,
+  Folder,
+  Copy,
+  Forward,
+  Trash2,
 } from 'lucide-react'
 import '@fontsource-variable/inter'
 import './style.css'
 import './brand.css'
 import './floating.css'
+import './messages.css'
+import './groups.css'
+import { GroupDetails } from './group-details'
+import { GroupAccess, groupKey, Visibility, visibilityLabel } from './group-access'
+import {
+  MessageActions,
+  MessageAttachments,
+  ForwardMessages,
+  messageText,
+  fileSize,
+  pendingFiles,
+  type MessageCommand,
+} from './message-tools'
 import { useCalls } from './calls'
 import { ticket, TicketPicker, MessageBody, previewText } from './tickets'
 import { Avatar, RelayMark, ThemeSwitch } from './brand'
@@ -259,7 +280,7 @@ function ConversationAvatar({
               <small>
                 {last
                   ? (last.author === me ? 'You: ' : thread.members ? last.name + ': ' : '') +
-                    previewText(last.body)
+                    previewText(messageText(last))
                   : 'No messages yet'}
               </small>
             </span>
@@ -300,7 +321,7 @@ function ConversationAvatar({
               {last.name}
               {thread.members ? ' · ' + thread.title : ''}
             </strong>
-            <p>{previewText(last.body)}</p>
+            <p>{previewText(messageText(last))}</p>
           </div>,
           document.body,
         )}
@@ -312,7 +333,7 @@ function ConversationAvatar({
               <Avatar name={thread.title} image={thread.avatar} group={!!thread.members} />
               <div>
                 <strong>{thread.title}</strong>
-                <small>{thread.members ? 'Private group' : '@' + thread.peer}</small>
+                <small>{thread.members ? visibilityLabel(thread) : '@' + thread.peer}</small>
               </div>
               {thread.unread > 0 && <span className="preview-unread">{thread.unread} unread</span>}
             </div>
@@ -324,7 +345,7 @@ function ConversationAvatar({
               {last ? (
                 <>
                   <strong>{last.author === me ? 'You' : last.name.split(' ')[0]}</strong> ·{' '}
-                  {previewText(last.body)}
+                  {previewText(messageText(last))}
                 </>
               ) : thread.closed ? (
                 'This conversation is archived.'
@@ -388,6 +409,7 @@ function Modal({
 
 function Conversation({
   thread,
+  threads,
   me,
   portraits,
   togglePin,
@@ -396,6 +418,7 @@ function Conversation({
   details,
 }: {
   thread: Thread
+  threads: Thread[]
   me: string
   portraits: ReadonlyMap<string, string | undefined>
   togglePin: () => Promise<void>
@@ -406,6 +429,28 @@ function Conversation({
   const { peer, messages, state } = thread
   const key = 'relay.draft.' + JSON.stringify([me, peer, thread.period_id])
   const [history, extend] = useState<Message[]>([])
+  const historyIds = useRef<number[]>([])
+  historyIds.current = history.map((message) => message.id)
+  useEffect(() => {
+    let active = true
+    const ids = historyIds.current
+    if (ids.length) {
+      void (async () => {
+        const updated: Message[] = []
+        for (let start = 0; start < ids.length; start += 1000)
+          updated.push(
+            ...(await call<Message[]>('threads/' + peer + '/messages/lookup', {
+              ids: ids.slice(start, start + 1000),
+            })),
+          )
+        if (active)
+          extend((old) => [...updated, ...old.filter((message) => !ids.includes(message.id))])
+      })().catch(() => {})
+    }
+    return () => {
+      active = false
+    }
+  }, [messages, peer])
   const previousPage = useRef(messages)
   const windowVersion = useRef(0)
   useEffect(() => {
@@ -453,6 +498,153 @@ function Conversation({
   const [pinning, setPinning] = useState(false)
   const pinLabel = thread.pinnedAt ? 'Unpin conversation' : 'Pin conversation'
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [reply, setReply] = useState<Message>()
+  const [editing, setEditing] = useState<Message>()
+  const [editBody, setEditBody] = useState('')
+  const [files, setFiles] = useState<File[]>([])
+  const [selected, setSelected] = useState<number[]>([])
+  const [forwarding, setForwarding] = useState<number[]>()
+  const [acting, setActing] = useState(false)
+  const imageInput = useRef<HTMLInputElement>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const folderInput = useRef<HTMLInputElement>(null)
+  const attachmentMenu = useRef<HTMLDetailsElement>(null)
+  const messageInput = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    folderInput.current?.setAttribute('webkitdirectory', '')
+  }, [state])
+  const selectedMessages = combined.filter((message) => selected.includes(message.id))
+  const [showPins, setShowPins] = useState(false)
+  const [pinnedPreviewId, setPinnedPreviewId] = useState<number>()
+  const pinnedPreview = thread.pinnedMessages?.find((message) => message.id === pinnedPreviewId)
+  async function clearSubmission() {
+    if (retry?.files) void pendingFiles(retry.requestId, null).catch(() => {})
+    pending(null)
+    edit('')
+    setFiles([])
+    setReply(undefined)
+  }
+  function stageFiles(list: FileList | null) {
+    if (!list) return
+    const added = Array.from(list).map((file) =>
+      file.webkitRelativePath
+        ? new globalThis.File([file], file.webkitRelativePath, {
+            type: file.type,
+            lastModified: file.lastModified,
+          })
+        : file,
+    )
+    const all = [...files, ...added]
+    if (
+      all.length > 100 ||
+      all.some((file) => file.size > 10 * 1024 * 1024) ||
+      all.reduce((sum, file) => sum + file.size, 0) > 25 * 1024 * 1024
+    ) {
+      setError('Choose up to 100 files, up to 10 MB each and 25 MB in total.')
+      return
+    }
+    setError('')
+    setFiles(all)
+    if (attachmentMenu.current) attachmentMenu.current.open = false
+  }
+  async function perform(ids: number[], action: string, body?: string) {
+    if (acting) return
+    setActing(true)
+    setError('')
+    setNotice('')
+    try {
+      await call('threads/' + peer + '/messages/actions', { ids, action, body })
+      if (action === 'delete') {
+        extend((old) => old.filter((message) => !ids.includes(message.id)))
+        setSelected([])
+      }
+      setNotice(
+        action === 'delete'
+          ? 'Deleted for you.'
+          : action === 'recall'
+            ? 'Message recalled for everyone.'
+            : action === 'edit'
+              ? 'Message updated.'
+              : action === 'pin'
+                ? 'Message pinned for you.'
+                : 'Message unpinned.',
+      )
+      await refresh()
+      return true
+    } catch (error) {
+      setError((error as Error).message)
+      return false
+    } finally {
+      setActing(false)
+    }
+  }
+  async function copyMessages(items: Message[]) {
+    try {
+      await navigator.clipboard.writeText(
+        items
+          .map((item) => {
+            const text = messageText(item)
+            const key = groupKey(text)
+            return key ? location.origin + '/#/join/' + key : text
+          })
+          .join('\n\n'),
+      )
+      setNotice(items.length === 1 ? 'Message copied.' : 'Messages copied.')
+    } catch {
+      setError('Unable to copy. Select the message text and copy it with your browser.')
+    }
+  }
+  function command(message: Message, action: MessageCommand) {
+    if (acting || busy) return
+    if ((action === 'reply' || action === 'edit') && retry) {
+      setError('Check the pending message status first.')
+      return
+    }
+    if (action === 'reply') {
+      setReply(message)
+      setEditing(undefined)
+      messageInput.current?.focus()
+    }
+    if (action === 'edit') {
+      setEditing(message)
+      setEditBody(message.body)
+      messageInput.current?.focus()
+    }
+    if (action === 'copy') void copyMessages([message])
+    if (action === 'forward') setForwarding([message.id])
+    if (action === 'resend') {
+      setActing(true)
+      setError('')
+      void call('threads/' + peer + '/messages/forward', {
+        ids: [message.id],
+        peers: [peer],
+        requestId: crypto.randomUUID(),
+      })
+        .then(() => {
+          setNotice('Message resent.')
+          refresh()
+        })
+        .catch((error: Error) =>
+          setError(error.message + ' Check the conversation before resending again.'),
+        )
+        .finally(() => setActing(false))
+    }
+    if (action === 'select')
+      setSelected((ids) =>
+        ids.includes(message.id) || ids.length >= 100 ? ids : [...ids, message.id],
+      )
+    if (action === 'pin' || action === 'unpin') void perform([message.id], action)
+    if (
+      (action === 'delete' || action === 'recall') &&
+      confirm(
+        action === 'recall'
+          ? 'Recall this message for everyone? Its text and attachments will be removed.'
+          : 'Delete this message only for you?',
+      )
+    )
+      void perform([message.id], action)
+  }
   const scroll = useRef<HTMLDivElement>(null)
   const bottom = useRef(true)
   const last = tail(thread)
@@ -477,8 +669,7 @@ function Conversation({
   }
   useEffect(() => {
     if (retry && messages.some((m) => m.author === me && m.requestId === retry.requestId)) {
-      pending(null)
-      edit('')
+      void clearSubmission()
     }
   }, [messages, retry])
   useEffect(() => {
@@ -519,8 +710,7 @@ function Conversation({
         'threads/' + peer + '/messages/' + retry.requestId,
       )
       if (result.accepted) {
-        pending(null)
-        edit('')
+        void clearSubmission()
         refresh()
       } else {
         setReceipt('No confirmation yet. Retry uses the same message ID.')
@@ -532,21 +722,53 @@ function Conversation({
     }
   }
   async function send() {
-    if (!draft.trim() || busy || checking) return
+    if (busy || checking || acting) return
+    if (editing) {
+      if (!editBody.trim() && !editing.attachments?.length) return
+      if (await perform([editing.id], 'edit', editBody)) setEditing(undefined)
+      return
+    }
+    if (!retry && !draft.trim() && !files.length) return
     typing.stop()
     setReceipt('')
-    const input = retry ?? { body: draft, requestId: crypto.randomUUID() }
+    const input: Send = retry ?? {
+      body: draft,
+      requestId: crypto.randomUUID(),
+      replyId: reply?.id,
+      files: files.length > 0,
+    }
     setError('')
     setBusy(true)
-    pending(input)
     try {
-      await call('threads/' + peer + '/messages', input)
-      edit('')
-      pending(null)
+      if (input.files) {
+        const uploading = retry ? await pendingFiles(input.requestId) : files
+        if (!uploading.length)
+          throw new Rejected(
+            'Pending files are unavailable. Check message status before submitting again.',
+          )
+        if (!retry) await pendingFiles(input.requestId, uploading)
+        pending(input)
+        const data = new FormData()
+        data.append('requestId', input.requestId)
+        data.append('body', input.body)
+        if (input.replyId) data.append('replyId', String(input.replyId))
+        uploading.forEach((file) => data.append('files', file, file.name))
+        await call('threads/' + peer + '/messages/upload', data)
+        void pendingFiles(input.requestId, null).catch(() => {})
+      } else {
+        pending(input)
+        await call('threads/' + peer + '/messages', input)
+      }
+      void clearSubmission()
     } catch (e) {
       if (e instanceof Rejected) {
         pending(null)
         setError(e.message)
+      } else if (
+        !sessionStorage.getItem(key + '.retry') ||
+        sessionStorage.getItem(key + '.retry') === 'null'
+      ) {
+        setError((e as Error).message)
       }
     } finally {
       refresh()
@@ -568,7 +790,8 @@ function Conversation({
             {thread.members
               ? thread.members.length +
                 (thread.members.length === 1 ? ' member' : ' members') +
-                ' · Private group'
+                ' · ' +
+                visibilityLabel(thread)
               : peer.startsWith('~')
                 ? 'Retained conversation'
                 : '@' + peer + ' · Direct message'}
@@ -596,6 +819,114 @@ function Conversation({
         </button>
       </header>
       {calls.panel}
+      {!!thread.pinnedMessages?.length && (
+        <details
+          className="pinned-messages disclosure"
+          open={showPins}
+          onToggle={(event) => setShowPins(event.currentTarget.open)}
+        >
+          <summary>
+            <Pin size={13} /> {thread.pinnedMessages.length} pinned{' '}
+            {thread.pinnedMessages.length === 1 ? 'message' : 'messages'} · Only you
+            <ChevronDown aria-hidden="true" />
+          </summary>
+          {thread.pinnedMessages.map((message) => (
+            <div key={message.id}>
+              <button
+                onClick={() => {
+                  const element = document.getElementById('message-' + message.id)
+                  if (element) element.scrollIntoView({ block: 'center', behavior: 'smooth' })
+                  else setPinnedPreviewId(message.id)
+                }}
+              >
+                {message.name}: {messageText(message).slice(0, 120)}
+              </button>
+              <button
+                aria-label={'Unpin message ' + message.id}
+                disabled={acting}
+                onClick={() => void perform([message.id], 'unpin')}
+              >
+                <PinOff size={14} />
+              </button>
+            </div>
+          ))}
+        </details>
+      )}
+      {pinnedPreview && (
+        <Modal title="Pinned message" close={() => setPinnedPreviewId(undefined)}>
+          <p>
+            <strong>{pinnedPreview.name}</strong> · {when(pinnedPreview.time)}
+          </p>
+          {pinnedPreview.body && <MessageBody body={pinnedPreview.body} />}
+          <MessageAttachments message={pinnedPreview} peer={peer} fail={setError} />
+          <button
+            onClick={() => {
+              command(pinnedPreview, 'reply')
+              setPinnedPreviewId(undefined)
+            }}
+            disabled={state !== 'connected'}
+          >
+            Reply
+          </button>
+          <button
+            onClick={() => {
+              setForwarding([pinnedPreview.id])
+              setPinnedPreviewId(undefined)
+            }}
+          >
+            Forward
+          </button>
+        </Modal>
+      )}
+      {selected.length > 0 && (
+        <div className="selection-bar" role="group" aria-label="Selected messages">
+          <strong>{selectedMessages.length} selected</strong>
+          <button
+            disabled={!selectedMessages.length}
+            onClick={() => void copyMessages(selectedMessages)}
+          >
+            <Copy size={15} />
+            Copy
+          </button>
+          <button
+            disabled={!selectedMessages.length || selectedMessages.some((m) => m.recalled)}
+            onClick={() => setForwarding(selectedMessages.map((m) => m.id))}
+          >
+            <Forward size={15} />
+            Forward
+          </button>
+          <button
+            disabled={acting || !selectedMessages.length}
+            onClick={() => {
+              if (confirm('Delete ' + selectedMessages.length + ' selected messages only for you?'))
+                void perform(
+                  selectedMessages.map((m) => m.id),
+                  'delete',
+                )
+            }}
+          >
+            <Trash2 size={15} />
+            Delete
+          </button>
+          <button aria-label="Cancel selection" onClick={() => setSelected([])}>
+            <X size={15} />
+          </button>
+        </div>
+      )}
+      {forwarding && (
+        <ForwardMessages
+          threads={threads}
+          ids={forwarding}
+          peer={peer}
+          close={() => setForwarding(undefined)}
+          done={() => {
+            setForwarding(undefined)
+            setSelected([])
+            setNotice('Messages forwarded.')
+            refresh()
+          }}
+        />
+      )}
       <div className="history" ref={scroll} role="log" aria-label="Conversation">
         {messages.length === 50 && !end ? (
           <button disabled={loading} onClick={older}>
@@ -623,9 +954,30 @@ function Conversation({
             <div key={m.id}>
               {divider && <div className="divider">{date(m.time)}</div>}
               <article
+                id={'message-' + m.id}
                 title={'Message ID ' + m.id}
-                className={(mine ? 'mine' : 'theirs') + (group ? ' follow' : '')}
+                className={
+                  (mine ? 'mine' : 'theirs') +
+                  (group ? ' follow' : '') +
+                  (selected.includes(m.id) ? ' selected' : '')
+                }
               >
+                {selected.length > 0 && (
+                  <input
+                    className="message-select"
+                    type="checkbox"
+                    aria-label={'Select message ' + m.id}
+                    checked={selected.includes(m.id)}
+                    disabled={!selected.includes(m.id) && selected.length >= 100}
+                    onChange={(event) =>
+                      setSelected(
+                        event.target.checked
+                          ? [...selected, m.id]
+                          : selected.filter((id) => id !== m.id),
+                      )
+                    }
+                  />
+                )}
                 {!group && <Avatar name={m.name} image={image} />}
                 <div className="message-content">
                   {!group && thread.members && (
@@ -634,9 +986,42 @@ function Conversation({
                       <small>{clock.format(m.time)}</small>
                     </div>
                   )}
-                  <MessageBody body={m.body} />
+                  {m.forwarded && !m.recalled && <small className="message-meta">Forwarded</small>}
+                  {m.reply && (
+                    <blockquote className="message-quote">
+                      <strong>{m.reply.name}</strong>
+                      <small>
+                        {m.reply.recalled ? 'Message recalled' : m.reply.body || 'Attachment'}
+                      </small>
+                    </blockquote>
+                  )}
+                  {m.recalled ? (
+                    <div className="message-recalled">Message recalled</div>
+                  ) : (
+                    <>
+                      {m.body && <MessageBody body={m.body} />}
+                      <MessageAttachments message={m} peer={peer} fail={setError} />
+                    </>
+                  )}
+                  {(!!m.editedAt || m.pinned) && (
+                    <small className="message-meta">
+                      {m.pinned && (
+                        <>
+                          <Pin /> Pinned ·{' '}
+                        </>
+                      )}
+                      {m.editedAt ? 'Edited · ' : ''}
+                      {clock.format(m.time)}
+                    </small>
+                  )}
                 </div>
                 {!thread.members && !group && <time>{clock.format(m.time)}</time>}
+                <MessageActions
+                  message={m}
+                  mine={mine}
+                  connected={state === 'connected'}
+                  run={(action) => command(m, action)}
+                />
               </article>
             </div>
           )
@@ -665,6 +1050,14 @@ function Conversation({
           )}
         </div>
         {error && <p role="alert">{error}</p>}
+        {notice && (
+          <p role="status" className="message-meta">
+            {notice}
+            <button aria-label="Dismiss message notification" onClick={() => setNotice('')}>
+              <X size={12} />
+            </button>
+          </p>
+        )}
         {retry && !busy && (
           <p role="status">
             {receipt || 'Unconfirmed. Check whether Relay received your message.'}
@@ -675,16 +1068,127 @@ function Conversation({
         )}
         {state === 'connected' ? (
           <>
+            {(editing || reply) && (
+              <div className="compose-context">
+                <span>
+                  <strong>{editing ? 'Edit message' : 'Reply to ' + reply!.name}</strong>
+                  <small>{messageText((editing || reply)!).slice(0, 140)}</small>
+                </span>
+                <button
+                  aria-label={editing ? 'Cancel edit' : 'Cancel reply'}
+                  disabled={busy || acting || !!retry}
+                  onClick={() => {
+                    setEditing(undefined)
+                    setReply(undefined)
+                  }}
+                >
+                  <X />
+                </button>
+              </div>
+            )}
+            {files.length > 0 && (
+              <div className="staged-files" aria-label="Attachments to send">
+                {files.map((file, i) => (
+                  <div key={i}>
+                    <span>
+                      {file.name} <small>{fileSize(file.size)}</small>
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={'Remove attachment ' + file.name}
+                      disabled={busy || !!retry}
+                      onClick={() => setFiles(files.filter((_, index) => index !== i))}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <input
+              hidden
+              type="file"
+              accept="image/*"
+              multiple
+              ref={imageInput}
+              aria-label="Upload images"
+              onChange={(event) => {
+                stageFiles(event.target.files)
+                event.target.value = ''
+              }}
+            />
+            <input
+              hidden
+              type="file"
+              multiple
+              ref={fileInput}
+              aria-label="Upload files"
+              onChange={(event) => {
+                stageFiles(event.target.files)
+                event.target.value = ''
+              }}
+            />
+            <input
+              hidden
+              type="file"
+              multiple
+              ref={folderInput}
+              aria-label="Upload folder"
+              onChange={(event) => {
+                stageFiles(event.target.files)
+                event.target.value = ''
+              }}
+            />
             {sharing && (
               <TicketPicker recipient={thread.title} close={() => setSharing(false)} stage={edit} />
             )}
             <form
+              onDragOver={(event) => {
+                if (!busy && !retry && !editing) event.preventDefault()
+              }}
+              onDrop={(event) => {
+                event.preventDefault()
+                if (!busy && !retry && !editing) stageFiles(event.dataTransfer.files)
+              }}
               onSubmit={(e) => {
                 e.preventDefault()
                 void send()
               }}
             >
-              {ticket(draft) ? (
+              {!editing && (
+                <details className="attachment-picker" ref={attachmentMenu}>
+                  <summary aria-label="Add attachment" title="Add attachment">
+                    <Paperclip />
+                  </summary>
+                  <div className="message-options" role="group" aria-label="Attachment options">
+                    <button
+                      type="button"
+                      disabled={busy || !!retry}
+                      onClick={() => imageInput.current?.click()}
+                    >
+                      <Image />
+                      Upload image
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || !!retry}
+                      onClick={() => fileInput.current?.click()}
+                    >
+                      <File />
+                      Upload file
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || !!retry}
+                      onClick={() => folderInput.current?.click()}
+                    >
+                      <Folder />
+                      Upload folder
+                    </button>
+                  </div>
+                </details>
+              )}
+              {ticket(editing ? editBody : draft) && !editing ? (
                 <div className="staged">
                   <MessageBody body={draft} />
                   <button
@@ -701,7 +1205,7 @@ function Conversation({
                   <button
                     type="button"
                     className="attach"
-                    disabled={busy || !!retry || !!draft.trim()}
+                    disabled={busy || !!retry || !!draft.trim() || !!editing || !!files.length}
                     aria-label="Share ticket"
                     title={
                       draft.trim()
@@ -713,16 +1217,26 @@ function Conversation({
                     <SquareCheckBig />
                   </button>
                   <textarea
+                    ref={messageInput}
                     aria-label="Message"
                     rows={1}
                     placeholder={'Message ' + thread.title + '…'}
-                    value={draft}
+                    value={editing ? editBody : draft}
                     onChange={(e) => {
-                      edit(e.target.value)
-                      typing.change(e.target.value)
+                      if (editing) setEditBody(e.target.value)
+                      else {
+                        edit(e.target.value)
+                        typing.change(e.target.value)
+                      }
+                    }}
+                    onPaste={(event) => {
+                      if (event.clipboardData.files.length && !busy && !retry && !editing) {
+                        event.preventDefault()
+                        stageFiles(event.clipboardData.files)
+                      }
                     }}
                     onBlur={typing.stop}
-                    readOnly={!!retry || busy}
+                    readOnly={!!retry || busy || acting}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                         e.preventDefault()
@@ -734,10 +1248,17 @@ function Conversation({
               )}
               <button
                 className="primary"
-                aria-label={retry ? 'Retry' : 'Send'}
-                disabled={!draft.trim() || busy || checking}
+                aria-label={editing ? 'Save edit' : retry ? 'Retry' : 'Send'}
+                disabled={
+                  (editing
+                    ? !editBody.trim() && !editing.attachments?.length
+                    : !retry && !draft.trim() && !files.length) ||
+                  busy ||
+                  checking ||
+                  acting
+                }
               >
-                {busy ? 'Sending…' : retry ? 'Retry' : <ArrowUp />}
+                {busy ? 'Sending…' : editing ? 'Save' : retry ? 'Retry' : <ArrowUp />}
               </button>
             </form>
           </>
@@ -778,6 +1299,16 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
   const { online, live, refresh } = session
   const { self, threads, invites } = inbox
   const me = self.handle
+  const [joinKey, setJoinKey] = useState(() => groupKey(location.href))
+  useEffect(() => {
+    const readLink = () => setJoinKey(groupKey(location.href))
+    window.addEventListener('hashchange', readLink)
+    return () => window.removeEventListener('hashchange', readLink)
+  }, [])
+  function dismissLink() {
+    history.replaceState(null, '', location.pathname + location.search)
+    setJoinKey(undefined)
+  }
   const [selection, setSelection] = useState('')
   const [panel, setPanel] = useState<Panel>()
   const [query, setQuery] = useState('')
@@ -844,7 +1375,11 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
   for (const member of current?.members ?? []) {
     if (member.avatar) portraits.set(member.handle, member.avatar)
   }
-  const pending = requests.filter((t) => t.state === 'received').length + invites.length
+  const reviewGroups = threads.filter((t) => t.requests?.length)
+  const pending =
+    reviewGroups.reduce((total, t) => total + t.requests!.length, 0) +
+    requests.filter((t) => t.state === 'received').length +
+    invites.length
   useEffect(() => {
     const before = previousThreads.current
     previousThreads.current = threads
@@ -964,122 +1499,6 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
           !p.startsWith('~') &&
           action('block', 'Block', <Ban />)}
       </div>
-    )
-  }
-  function group(t: Thread) {
-    const owner = t.owner_id === me
-    const path = 'groups/' + t.peer + '/'
-    const act = (a: string, target?: string) =>
-      run(
-        path + a,
-        () => {
-          if (a === 'leave' || a === 'close') modal()
-        },
-        { target },
-      )
-    return (
-      <>
-        <p>
-          {t.description || 'Private group'} · {t.members!.length}/100 members
-        </p>
-        {t.closed ? (
-          <p>Read-only until {when(t.closed + 30 * 86400000)}</p>
-        ) : (
-          <>
-            {owner && (
-              <details>
-                <summary>Edit group</summary>
-                <Action
-                  label="Save changes"
-                  run={async (d) => {
-                    await call(path + 'edit', d)
-                    await refresh()
-                    return 'Group updated.'
-                  }}
-                >
-                  <Field label="Name" name="title" value={t.title} />
-                  <Field label="Description" name="description" value={t.description} optional />
-                </Action>
-              </details>
-            )}
-            {t.successor === me && (
-              <>
-                <p>You have been offered ownership.</p>
-                <button onClick={() => act('take')}>Accept ownership</button>
-                <button onClick={() => act('refuse')}>Decline ownership</button>
-              </>
-            )}
-          </>
-        )}
-        {t.members!.map((p) => (
-          <div className="row member-row" key={p.handle}>
-            <Avatar name={p.display_name} image={portraits.get(p.handle)} />
-            <span>
-              {p.display_name}
-              <small>
-                @{p.handle} {t.owner_id === p.handle ? '· Owner' : ''}
-              </small>
-            </span>
-            {owner && p.handle !== me && !t.closed && (
-              <>
-                <button disabled={t.successor === p.handle} onClick={() => act('offer', p.handle)}>
-                  {t.successor === p.handle ? 'Offered' : 'Offer ownership'}
-                </button>
-                <button
-                  onClick={() => {
-                    if (confirm('Remove this member and end their access?'))
-                      void act('remove', p.handle)
-                  }}
-                >
-                  Remove
-                </button>
-              </>
-            )}
-          </div>
-        ))}
-        {!t.closed && (
-          <>
-            {owner ? (
-              <>
-                <h4>Invite contacts</h4>
-                {contacts
-                  .filter((c) => !t.members!.some((m) => m.handle === c.peer))
-                  .map((c) => (
-                    <button
-                      key={c.peer}
-                      disabled={t.pending?.includes(c.peer)}
-                      onClick={() => act('invite', c.peer)}
-                    >
-                      <UserPlus />
-                      {t.pending?.includes(c.peer) ? 'Invited' : 'Invite'} {c.title}
-                    </button>
-                  ))}
-                <button
-                  onClick={() => {
-                    if (
-                      confirm('Close this group? The read-only archive will expire after 30 days.')
-                    )
-                      void act('close')
-                  }}
-                >
-                  Close group
-                </button>
-              </>
-            ) : (
-              <button onClick={() => modal('Request ownership')}>
-                Owner unavailable? Request help
-              </button>
-            )}
-            <button
-              onClick={() => {
-                if (confirm('Leave and lose access to this group history?')) void act('leave')
-              }}
-            >
-              Leave group
-            </button>
-          </>
-        )}
-      </>
     )
   }
   const person = (t: Thread) => row(t.peer, t.title, t.state, t.avatar)
@@ -1256,6 +1675,7 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
         <Conversation
           key={current.peer + ':' + current.period_id}
           thread={current}
+          threads={inbox.threads}
           calls={calls}
           me={me}
           portraits={portraits}
@@ -1310,7 +1730,7 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
             </span>
             <span>
               <UsersRound />
-              Private groups
+              Groups
             </span>
             <span>
               <Sparkles />
@@ -1329,7 +1749,20 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
           {error} <X />
         </button>
       )}
-      {panel && (
+      {joinKey && (
+        <Modal key={joinKey} title="Group invitation" close={dismissLink}>
+          <GroupAccess
+            token={joinKey}
+            threads={threads}
+            refresh={refresh}
+            open={(id) => {
+              dismissLink()
+              open(id)
+            }}
+          />
+        </Modal>
+      )}
+      {panel && !joinKey && (
         <Modal key={panel} title={panel} close={() => modal()}>
           {panel === 'Account' && (
             <>
@@ -1406,6 +1839,7 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
             >
               <Field name="title" label="Group name" />
               <Field name="description" label="Description" optional />
+              <Visibility />
               <p>New members see messages sent after they join.</p>
             </Action>
           )}
@@ -1426,9 +1860,24 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
           )}
           {panel === 'Requests' && (
             <>
-              <p>
-                Manage contact requests you’ve sent or received and invitations to private groups.
-              </p>
+              <p>Manage contact requests, group invitations and requests to join your groups.</p>
+              {reviewGroups.map((t) => (
+                <button
+                  className="review-group"
+                  key={t.peer}
+                  onClick={() => {
+                    open(t.peer)
+                    modal('Conversation details')
+                  }}
+                >
+                  <Avatar group name={t.title} image={t.avatar} />
+                  <span>
+                    {t.title}
+                    <small>Join requests · {t.requests!.length}</small>
+                  </span>
+                  <ArrowUpRight />
+                </button>
+              ))}
               {requests.map(person)}
               {invites.map((i) => (
                 <div className="row" key={i.room}>
@@ -1444,7 +1893,9 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
                   </button>
                 </div>
               ))}
-              {!requests.length && !invites.length && <p>No pending requests.</p>}
+              {!reviewGroups.length && !requests.length && !invites.length && (
+                <p>No pending requests.</p>
+              )}
             </>
           )}
           {(panel === 'Contacts' || panel === 'New message') && (
@@ -1464,7 +1915,16 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
           {panel === 'Conversation details' && current && (
             <>
               {current.members ? (
-                group(current)
+                <GroupDetails
+                  key={current.peer}
+                  group={current}
+                  me={me}
+                  contacts={contacts}
+                  portraits={portraits}
+                  refresh={refresh}
+                  close={() => modal()}
+                  succession={() => modal('Request ownership')}
+                />
               ) : (
                 <>
                   {person(current)}

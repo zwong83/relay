@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.mail.*;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -31,7 +32,7 @@ class ChatTest {
   @Autowired Identity auth;
   @Autowired Retention retention;
   @MockitoBean MailSender sender;
-  static final String PASS = "Long test phrase mango blossom 9";
+  static final String PASS = "Long test phrase mango blossom 9!";
   static final String A = "alf", B = "ben", C = "cam";
 
   @BeforeEach
@@ -99,6 +100,207 @@ class ChatTest {
 
   Map<String, String> message(String body) {
     return Map.of("body", body, "requestId", UUID.randomUUID().toString());
+  }
+
+  @Test
+  void newPasswordsRequireAllCharacterTypesAndCountUnicodeCodePoints() throws Exception {
+    for (String invalid :
+        List.of(
+            "Abc1!xy",
+            "abcdef1!",
+            "ABCDEF1!",
+            "Abcdefg!",
+            "Abcdef1 ",
+            "Abcdef1\u00a0",
+            "Abcdef1\t",
+            "Ab1!" + "x".repeat(125),
+            "Password1!")) {
+      api(
+          A,
+          "account/password",
+          Map.of("current", PASS, "password", invalid, "confirm", invalid),
+          409);
+    }
+    var cases = Map.of(A, "Riv3r#7x", B, "Z 8@rame", C, "Éb1!" + "😀".repeat(124));
+    for (var entry : cases.entrySet()) {
+      String user = entry.getKey(), valid = entry.getValue();
+      postAs(
+          user, "account/password", Map.of("current", PASS, "password", valid, "confirm", valid));
+      postAs(user, "auth/login", Map.of("login", user, "password", valid));
+    }
+  }
+
+  @Test
+  void messageEditsRepliesRecallAndPrivateDeletionRespectOwnership() throws Exception {
+    connect();
+    postAs(A, "threads/ben/messages", message("Original"));
+    long id = api(A, "inbox", null, 200).at("/threads/0/messages/0/id").asLong();
+    String action = "threads/ben/messages/" + id + "/action";
+    api(
+        B,
+        "threads/alf/messages/" + id + "/action",
+        Map.of("action", "edit", "body", "Spoofed"),
+        409);
+    api(C, action, Map.of("action", "recall"), 409);
+    postAs(
+        B,
+        "threads/alf/messages",
+        Map.of("requestId", UUID.randomUUID(), "body", "Reply", "replyId", id));
+    postAs(A, action, Map.of("action", "edit", "body", "Corrected"));
+    var received = api(B, "inbox", null, 200).at("/threads/0/messages");
+    assertEquals("Corrected", received.get(0).get("body").asText());
+    assertTrue(received.get(0).get("editedAt").asLong() > 0);
+    assertEquals("Corrected", received.get(1).at("/reply/body").asText());
+    postAs(B, "threads/alf/messages/" + id + "/action", Map.of("action", "pin"));
+    assertEquals(0, api(A, "inbox", null, 200).at("/threads/0/pinnedMessages").size());
+    assertEquals(1, api(B, "inbox", null, 200).at("/threads/0/pinnedMessages").size());
+    postAs(A, action, Map.of("action", "recall"));
+    received = api(B, "inbox", null, 200).at("/threads/0/messages");
+    assertTrue(received.get(0).get("recalled").asBoolean());
+    assertEquals("", received.get(0).get("body").asText());
+    assertTrue(received.get(1).at("/reply/recalled").asBoolean());
+    assertEquals(0, api(B, "inbox", null, 200).at("/threads/0/pinnedMessages").size());
+    postAs(A, action, Map.of("action", "delete"));
+    assertEquals(1, api(A, "inbox", null, 200).at("/threads/0/messages").size());
+    assertEquals(2, api(B, "inbox", null, 200).at("/threads/0/messages").size());
+    api(
+        B,
+        "threads/alf/messages",
+        Map.of("requestId", UUID.randomUUID(), "body", "Reply", "replyId", id),
+        409);
+  }
+
+  @Test
+  void attachmentUploadsAreDurableIdempotentAndRevokedOnRecall() throws Exception {
+    connect();
+    String request = UUID.randomUUID().toString();
+    byte[] bytes = "Folder content".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    var file = new MockMultipartFile("files", "project/docs/readme.txt", "text/plain", bytes);
+    for (int i = 0; i < 2; i++) {
+      assertEquals(
+          200,
+          mvc.perform(
+                  multipart("/api/threads/ben/messages/upload")
+                      .file(file)
+                      .param("requestId", request)
+                      .param("body", "")
+                      .header("X-Relay", "1")
+                      .cookie(new Cookie("relay_session", A)))
+              .andReturn()
+              .getResponse()
+              .getStatus());
+    }
+    var entry = api(B, "inbox", null, 200).at("/threads/0/messages/0");
+    assertEquals("project/docs/readme.txt", entry.at("/attachments/0/name").asText());
+    assertEquals(1, s.db.queryForObject("select count(*) from attachments", Integer.class));
+    String path = "/api/threads/alf/attachments/" + entry.at("/attachments/0/id").asText();
+    var response =
+        mvc.perform(get(path).header("X-Relay", "1").cookie(new Cookie("relay_session", B)))
+            .andReturn()
+            .getResponse();
+    assertEquals(200, response.getStatus());
+    assertArrayEquals(bytes, response.getContentAsByteArray());
+    assertEquals("application/octet-stream", response.getContentType());
+    assertFalse(
+        s.one("select content from attachments")
+            .get("content")
+            .toString()
+            .contains("Folder content"));
+    assertEquals(
+        409,
+        mvc.perform(get(path).header("X-Relay", "1").cookie(new Cookie("relay_session", C)))
+            .andReturn()
+            .getResponse()
+            .getStatus());
+    var altered =
+        new MockMultipartFile(
+            "files", "project/docs/readme.txt", "text/plain", "Changed".getBytes());
+    assertEquals(
+        409,
+        mvc.perform(
+                multipart("/api/threads/ben/messages/upload")
+                    .file(altered)
+                    .param("requestId", request)
+                    .param("body", "")
+                    .header("X-Relay", "1")
+                    .cookie(new Cookie("relay_session", A)))
+            .andReturn()
+            .getResponse()
+            .getStatus());
+    var forward =
+        Map.of(
+            "requestId",
+            UUID.randomUUID(),
+            "ids",
+            List.of(entry.get("id").asLong()),
+            "peers",
+            List.of(B));
+    postAs(A, "threads/ben/messages/forward", forward);
+    postAs(A, "threads/ben/messages/forward", forward);
+    assertEquals(2, api(B, "inbox", null, 200).at("/threads/0/messages").size());
+    assertTrue(api(B, "inbox", null, 200).at("/threads/0/messages/1/forwarded").asBoolean());
+    postAs(
+        A,
+        "threads/ben/messages/" + entry.get("id").asLong() + "/action",
+        Map.of("action", "recall"));
+    assertEquals(
+        409,
+        mvc.perform(get(path).header("X-Relay", "1").cookie(new Cookie("relay_session", B)))
+            .andReturn()
+            .getResponse()
+            .getStatus());
+    assertEquals(1, s.db.queryForObject("select count(*) from attachments", Integer.class));
+    var invalid = new MockMultipartFile("files", "../secret.txt", "text/plain", bytes);
+    assertEquals(
+        409,
+        mvc.perform(
+                multipart("/api/threads/ben/messages/upload")
+                    .file(invalid)
+                    .param("requestId", UUID.randomUUID().toString())
+                    .param("body", "")
+                    .header("X-Relay", "1")
+                    .cookie(new Cookie("relay_session", A)))
+            .andReturn()
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
+  void bulkActionsAreAtomicAndForwardingRequiresSourceAndDestinationAccess() throws Exception {
+    connect();
+    postAs(A, "threads/ben/messages", message("First"));
+    postAs(A, "threads/ben/messages", message("Second"));
+    var messages = api(A, "inbox", null, 200).at("/threads/0/messages");
+    long first = messages.get(0).get("id").asLong(), second = messages.get(1).get("id").asLong();
+    api(
+        A,
+        "threads/ben/messages/actions",
+        Map.of("ids", List.of(first, Long.MAX_VALUE), "action", "delete"),
+        409);
+    assertEquals(2, api(A, "inbox", null, 200).at("/threads/0/messages").size());
+    api(
+        A,
+        "threads/ben/messages/forward",
+        Map.of("requestId", UUID.randomUUID(), "ids", List.of(first), "peers", List.of(C)),
+        409);
+    api(
+        C,
+        "threads/ben/messages/forward",
+        Map.of("requestId", UUID.randomUUID(), "ids", List.of(first), "peers", List.of(A)),
+        409);
+    postAs(
+        B,
+        "threads/alf/messages/actions",
+        Map.of("ids", List.of(first, second), "action", "delete"));
+    var thread = api(B, "inbox", null, 200).at("/threads/0");
+    assertEquals(0, thread.get("messages").size());
+    assertEquals(0, thread.get("unread").asInt());
+    api(
+        B,
+        "threads/alf/messages/forward",
+        Map.of("requestId", UUID.randomUUID(), "ids", List.of(first), "peers", List.of(A)),
+        409);
+    assertEquals(2, api(A, "inbox", null, 200).at("/threads/0/messages").size());
   }
 
   @Test
@@ -342,6 +544,71 @@ class ChatTest {
     api("guest", "auth/restore", proof, 409);
     assertTrue(s.connected(A, B));
     api(A, "inbox", null, 401);
+  }
+
+  @Test
+  void privateLinksRequireReviewAndOnlyCurrentModeratorsCanDecide() throws Exception {
+    String room = postAs(A, "groups", Map.of("title", "Sketches")).get("id").asText();
+    String path = "groups/" + room + "/";
+    api(B, path + "share", Map.of(), 409);
+    String link = "groups/access/" + postAs(A, path + "share", Map.of()).get("key").asText();
+    assertEquals("private", api(B, link, null, 200).get("visibility").asText());
+    assertFalse(postAs(B, link, Map.of()).get("joined").asBoolean());
+    postAs(B, link, Map.of());
+    assertEquals(1, api(A, "inbox", null, 200).at("/threads/0/requests").size());
+    api(B, "threads/" + room + "?before=100", null, 409);
+    postAs(A, path + "approve", Map.of("target", B));
+    postAs(C, link, Map.of());
+    assertTrue(api(B, "inbox", null, 200).at("/threads/0/requests").isMissingNode());
+    api(B, path + "approve", Map.of("target", C), 409);
+    postAs(A, path + "promote", Map.of("target", B));
+    assertEquals(C, api(B, "inbox", null, 200).at("/threads/0/requests/0/handle").asText());
+    api(B, path + "edit", Map.of("title", "Other"), 409);
+    api(B, path + "remove", Map.of("target", A), 409);
+    postAs(B, path + "reject", Map.of("target", C));
+    assertFalse(api(C, link, null, 200).get("requested").asBoolean());
+    postAs(C, link, Map.of());
+    postAs(A, "threads/" + room + "/messages", message("before admission"));
+    postAs(B, path + "approve", Map.of("target", C));
+    api(A, path + "approve", Map.of("target", C), 409);
+    assertEquals(0, api(C, "inbox", null, 200).at("/threads/0/messages").size());
+    postAs(B, path + "leave", Map.of());
+    postAs(B, link, Map.of());
+    postAs(A, path + "approve", Map.of("target", B));
+    assertFalse(api(B, "inbox", null, 200).at("/threads/0/is_admin").asBoolean());
+    postAs(A, path + "reset-link", Map.of());
+    api(C, link, null, 409);
+    api(C, link, Map.of(), 409);
+  }
+
+  @Test
+  void publicAccessAndAdminLimitsSurviveOwnershipTransfer() throws Exception {
+    String id =
+        postAs(A, "groups", Map.of("title", "Open", "visibility", "public")).get("id").asText();
+    String path = "groups/" + id + "/";
+    String link = "groups/access/" + postAs(A, path + "share", Map.of()).get("key").asText();
+    for (String user : List.of("dan", "eve")) {
+      s.update(
+          "insert into accounts(handle,display_name,created) values(?,?,?)", user, user, s.now());
+      device(user, user);
+    }
+    for (String user : List.of(B, C, "dan", "eve"))
+      assertTrue(postAs(user, link, Map.of()).get("joined").asBoolean());
+    postAs(B, link, Map.of());
+    assertEquals(5, api(A, link, null, 200).get("count").asInt());
+    for (String user : List.of(B, C, "dan")) postAs(A, path + "promote", Map.of("target", user));
+    api(A, path + "promote", Map.of("target", "eve"), 409);
+    api(B, path + "demote", Map.of("target", C), 409);
+    postAs(A, path + "demote", Map.of("target", "dan"));
+    postAs(A, path + "promote", Map.of("target", "eve"));
+    postAs(A, path + "offer", Map.of("target", B));
+    postAs(B, path + "take", Map.of());
+    postAs(B, path + "promote", Map.of("target", "dan"));
+    postAs(B, path + "edit", Map.of("title", "Closed circle", "visibility", "private"));
+    postAs(A, path + "leave", Map.of());
+    assertFalse(postAs(A, link, Map.of()).get("joined").asBoolean());
+    postAs(B, path + "close", Map.of());
+    api(A, link, Map.of(), 409);
   }
 
   @Test

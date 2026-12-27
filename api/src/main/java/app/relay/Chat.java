@@ -3,9 +3,13 @@ package app.relay;
 import static app.relay.Contacts.*;
 import static app.relay.Store.*;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
+import org.springframework.http.*;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 @RequestMapping("/api")
@@ -25,11 +29,27 @@ class Chat {
     this.typing = typing;
   }
 
-  record Entry(long id, String author, String name, UUID requestId, String body, long time) {}
+  record Attachment(String id, String name, String type, long size) {}
+
+  record Quote(long id, String name, String body, boolean recalled) {}
+
+  record Entry(
+      long id,
+      String author,
+      String name,
+      UUID requestId,
+      String body,
+      long time,
+      long editedAt,
+      boolean recalled,
+      boolean pinned,
+      boolean forwarded,
+      Quote reply,
+      List<Attachment> attachments) {}
 
   record Window(String channel, long since, boolean closed) {}
 
-  record Submission(UUID requestId, String body) {}
+  record Submission(UUID requestId, String body, Long replyId) {}
 
   record TypingInput(UUID clientId, Boolean active) {}
 
@@ -125,31 +145,78 @@ and a.suspended_until<=? and d.last_used>?
     return new Window(channel(me, peer), 0, false);
   }
 
-  List<Entry> page(Window w, long before) {
+  private Entry entry(Map<String, Object> row, String me, Window w) {
+    long id = ((Number) row.get("id")).longValue();
+    boolean recalled = (boolean) row.get("recalled");
+    Quote quote = null;
+    if (row.get("reply_id") instanceof Number ref) {
+      var replies =
+          s.rows(
+              "select p.*,a.display_name from posts p join accounts a on p.author=a.handle"
+                  + " where p.id=? and p.channel=? and p.id>?",
+              ref.longValue(),
+              w.channel,
+              w.since);
+      if (!replies.isEmpty()) {
+        var reply = replies.getFirst();
+        boolean removed = (boolean) reply.get("recalled");
+        quote =
+            new Quote(
+                ref.longValue(),
+                (String) reply.get("display_name"),
+                removed ? "Message recalled" : s.content.decrypt((String) reply.get("body")),
+                removed);
+      }
+    }
+    var files = new ArrayList<Attachment>();
+    if (!recalled)
+      for (var file :
+          s.rows(
+              "select id,name,media_type,size_bytes from attachments where post_id=? order by"
+                  + " name,id",
+              id))
+        files.add(
+            new Attachment(
+                (String) file.get("id"),
+                (String) file.get("name"),
+                (String) file.get("media_type"),
+                ((Number) file.get("size_bytes")).longValue()));
+    return new Entry(
+        id,
+        (String) row.get("author"),
+        (String) row.get("display_name"),
+        UUID.fromString((String) row.get("request_id")),
+        recalled ? "" : s.content.decrypt((String) row.get("body")),
+        ((Number) row.get("sent_at")).longValue(),
+        ((Number) row.get("edited_at")).longValue(),
+        recalled,
+        s.exists("message_marks where reader=? and post_id=? and pinned and not hidden", me, id),
+        (boolean) row.get("forwarded"),
+        recalled ? null : quote,
+        files);
+  }
+
+  List<Entry> page(Window w, long before, String me) {
     var rows =
-        s.db.query(
+        s.rows(
             """
-            select p.*,a.display_name from posts p join accounts a on p.author=a.handle
-            where channel=? and id>? and id<? order by id desc limit 50
-            """,
-            (r, i) ->
-                new Entry(
-                    r.getLong("id"),
-                    r.getString("author"),
-                    r.getString("display_name"),
-                    UUID.fromString(r.getString("request_id")),
-                    s.content.decrypt(r.getString("body")),
-                    r.getLong("sent_at")),
+select p.*,a.display_name from posts p join accounts a on p.author=a.handle
+where channel=? and id>? and id<?
+and not exists(select 1 from message_marks m where m.reader=? and m.post_id=p.id and m.hidden)
+order by id desc limit 50
+""",
             w.channel,
             w.since,
-            before);
+            before,
+            me);
     Collections.reverse(rows);
-    return rows;
+    return rows.stream().map(row -> entry(row, me, w)).toList();
   }
 
   @GetMapping("/threads/{peer}")
   List<Entry> older(@PathVariable String peer, @RequestParam long before) {
-    return page(access(s.me(), peer, false), before);
+    var me = s.me();
+    return page(access(me, peer, false), before, me);
   }
 
   private void load(Map<String, Object> view, String me, Window w) {
@@ -161,16 +228,33 @@ and a.suspended_until<=? and d.last_used>?
             w.channel);
     long seen = ((Number) position.get("seen")).longValue();
     view.put("pinnedAt", position.get("pinned_at"));
-    var messages = page(w, Long.MAX_VALUE);
+    var messages = page(w, Long.MAX_VALUE, me);
     view.put("seen", seen);
     view.put("messages", messages);
     view.put(
+        "pinnedMessages",
+        s
+            .rows(
+                "select p.*,a.display_name from posts p join accounts a on p.author=a.handle join"
+                    + " message_marks m on m.post_id=p.id where m.reader=? and m.pinned and not"
+                    + " m.hidden and not p.recalled and p.channel=? and p.id>? order by p.id desc"
+                    + " limit 100",
+                me,
+                w.channel,
+                w.since)
+            .stream()
+            .map(row -> entry(row, me, w))
+            .toList());
+    view.put(
         "unread",
         s.db.queryForObject(
-            "select count(*) from posts where channel=? and id>? and author<>?",
+            "select count(*) from posts p where channel=? and id>? and author<>? and not recalled"
+                + " and not exists(select 1 from message_marks m where m.reader=? and"
+                + " m.post_id=p.id and m.hidden)",
             Long.class,
             w.channel,
             Math.max(w.since, seen),
+            me,
             me));
   }
 
@@ -213,7 +297,8 @@ select handle,email,display_name,bio,avatar,reviewer,suspended_until,sanction,re
     for (var view :
         s.rows(
             """
-select r.id as peer,r.title,r.description,r.closed,r.owner_id,r.successor,p.since_id,p.period_id
+select r.id as peer,r.title,r.description,r.closed,r.owner_id,r.successor,p.since_id,p.period_id,
+r.visibility,r.avatar,p.is_admin
 from participants p join rooms r on p.room=r.id where p.member_id=? and p.ended is null
 and (r.closed=0 or r.closed>?)
 """,
@@ -226,11 +311,21 @@ and (r.closed=0 or r.closed>?)
           "members",
           s.rows(
               """
-select a.handle,a.display_name from participants p join accounts a on a.handle=p.member_id
-where p.room=? and p.ended is null order by a.handle
+select a.handle,a.display_name,p.is_admin from participants p join accounts a on a.handle=p.member_id
+where p.room=? and p.ended is null order by p.is_admin desc,a.handle
 """,
               id));
-      if (me.equals(view.get("owner_id")))
+      boolean owner = me.equals(view.get("owner_id"));
+      if (!closed && (owner || Boolean.TRUE.equals(view.get("is_admin"))))
+        view.put(
+            "requests",
+            s.rows(
+                """
+                select a.handle,a.display_name,q.requested_at from join_requests q
+                join accounts a on a.handle=q.applicant where q.room=? order by q.requested_at
+                """,
+                id));
+      if (owner)
         view.put(
             "pending",
             s.strings("select invited from invitations where room=? and expires>?", id, s.now()));
@@ -263,9 +358,14 @@ where p.room=? and p.ended is null order by a.handle
   }
 
   @PostMapping("/threads/{peer}/messages")
-  void send(@PathVariable String peer, @RequestBody Submission input) {
+  long send(@PathVariable String peer, @RequestBody Submission input) {
+    return submit(peer, input, false);
+  }
+
+  private long submit(String peer, Submission input, boolean files) {
     String me = s.me();
-    field(input.body, 4000, true);
+    check(input.body != null, "Message text required.");
+    field(input.body, 4000, !files);
     check(input.requestId != null, "Message identity required.");
     boolean group = peer.startsWith("g-");
     if (!group) s.lockPeople(me);
@@ -273,31 +373,299 @@ where p.room=? and p.ended is null order by a.handle
     if (group) s.lockPeople(me);
     var previous =
         s.rows(
-            "select id,body from posts where channel=? and author=? and request_id=?",
+            "select id,body,reply_id from posts where channel=? and author=? and request_id=?",
             w.channel,
             me,
             input.requestId.toString());
     if (!previous.isEmpty()) {
       check(
           (long) previous.getFirst().get("id") > w.since
-              && input.body.equals(s.content.decrypt((String) previous.getFirst().get("body"))),
+              && input.body.equals(s.content.decrypt((String) previous.getFirst().get("body")))
+              && Objects.equals(previous.getFirst().get("reply_id"), input.replyId),
           "Original submission unavailable.");
-      return;
+      return (long) previous.getFirst().get("id");
     }
     check(!w.closed, "This group is archived.");
     if (!group) {
       s.active(peer);
       check(s.connected(me, peer) && !s.blocked(me, peer), "Messaging unavailable.");
     }
+    if (input.replyId != null) available(me, w, input.replyId, false);
     s.update(
-        "insert into posts(channel,author,request_id,body,sent_at) values(?,?,?,?,?)",
+        "insert into posts(channel,author,request_id,body,sent_at,reply_id) values(?,?,?,?,?,?)",
         w.channel,
         me,
         input.requestId.toString(),
         s.content.encrypt(input.body),
-        s.now());
+        s.now(),
+        input.replyId);
     if (group) groups.broadcast(peer);
     else s.notifyUsers(me, peer);
+    return ((Number)
+            s.one(
+                    "select id from posts where channel=? and author=? and request_id=?",
+                    w.channel,
+                    me,
+                    input.requestId.toString())
+                .get("id"))
+        .longValue();
+  }
+
+  private Map<String, Object> available(String me, Window w, long id, boolean lock) {
+    var row =
+        s.one(
+            "select p.* from posts p where id=? and channel=? and id>? and not exists(select 1 from"
+                + " message_marks m where m.reader=? and m.post_id=p.id and m.hidden)"
+                + (lock ? " for update" : ""),
+            id,
+            w.channel,
+            w.since,
+            me);
+    check(!(boolean) row.get("recalled"), "This message was recalled.");
+    return row;
+  }
+
+  private void broadcast(String peer, String me) {
+    if (peer.startsWith("g-")) groups.broadcast(peer);
+    else s.notifyUsers(me, peer);
+  }
+
+  record MessageAction(String action, String body) {}
+
+  @PostMapping("/threads/{peer}/messages/{id}/action")
+  void action(@PathVariable String peer, @PathVariable long id, @RequestBody MessageAction input) {
+    var me = s.me();
+    var w = access(me, peer, true);
+    check(input.action != null, "Choose a message action.");
+    // Private deletion is also available for recalled messages and archived conversations.
+    if (Set.of("delete", "pin", "unpin").contains(input.action)) {
+      s.one("select id from posts where id=? and channel=? and id>?", id, w.channel, w.since);
+      if (input.action.equals("pin")) {
+        available(me, w, id, false);
+        check(
+            s.db.queryForObject(
+                        "select count(*) from message_marks m join posts p on p.id=m.post_id where"
+                            + " m.reader=? and p.channel=? and p.id>? and m.pinned and not m.hidden"
+                            + " and not p.recalled",
+                        Long.class,
+                        me,
+                        w.channel,
+                        w.since)
+                    < 100
+                || s.exists("message_marks where reader=? and post_id=? and pinned", me, id),
+            "Unpin a message first (limit 100).");
+      }
+      if (!s.exists("message_marks where reader=? and post_id=?", me, id))
+        s.update("insert into message_marks(reader,post_id) values(?,?)", me, id);
+      if (input.action.equals("delete"))
+        s.update(
+            "update message_marks set hidden=true,pinned=false where reader=? and post_id=?",
+            me,
+            id);
+      else
+        s.update(
+            "update message_marks set pinned=? where reader=? and post_id=?",
+            input.action.equals("pin"),
+            me,
+            id);
+      s.notifyUsers(me);
+      return;
+    }
+    check(Set.of("edit", "recall").contains(input.action), "Unknown message action.");
+    typingAccess(me, peer);
+    var row = available(me, w, id, true);
+    check(me.equals(row.get("author")), "Only the sender can change this message.");
+    if (input.action.equals("edit")) {
+      check(input.body != null, "Message text required.");
+      field(input.body, 4000, !s.exists("attachments where post_id=?", id));
+      s.update(
+          "update posts set body=?,edited_at=? where id=?",
+          s.content.encrypt(input.body),
+          s.now(),
+          id);
+    } else {
+      s.update(
+          "update posts set body=?,recalled=true,reply_id=null where id=?",
+          s.content.encrypt(""),
+          id);
+      s.update("delete from attachments where post_id=?", id);
+      s.update("update message_marks set pinned=false where post_id=?", id);
+    }
+    broadcast(peer, me);
+  }
+
+  record MessageIds(List<Long> ids) {}
+
+  record BulkAction(List<Long> ids, String action, String body) {}
+
+  @PostMapping("/threads/{peer}/messages/actions")
+  void actions(@PathVariable String peer, @RequestBody BulkAction input) {
+    check(
+        input.ids != null
+            && !input.ids.isEmpty()
+            && input.ids.size() <= 100
+            && !input.ids.contains(null),
+        "Choose between 1 and 100 messages.");
+    for (long id : new TreeSet<>(input.ids))
+      action(peer, id, new MessageAction(input.action, input.body));
+  }
+
+  @PostMapping("/threads/{peer}/messages/lookup")
+  List<Entry> lookup(@PathVariable String peer, @RequestBody MessageIds input) {
+    var me = s.me();
+    var w = access(me, peer, false);
+    check(
+        input.ids != null && input.ids.size() <= 1000 && !input.ids.contains(null),
+        "Choose at most 1000 messages.");
+    var result = new ArrayList<Entry>();
+    for (long id : new LinkedHashSet<>(input.ids)) {
+      var rows =
+          s.rows(
+              "select p.*,a.display_name from posts p join accounts a on p.author=a.handle where"
+                  + " p.id=? and p.channel=? and p.id>? and not exists(select 1 from message_marks"
+                  + " m where m.reader=? and m.post_id=p.id and m.hidden)",
+              id,
+              w.channel,
+              w.since,
+              me);
+      if (!rows.isEmpty()) result.add(entry(rows.getFirst(), me, w));
+    }
+    return result;
+  }
+
+  @PostMapping("/threads/{peer}/messages/upload")
+  long upload(
+      @PathVariable String peer,
+      @RequestParam UUID requestId,
+      @RequestParam(defaultValue = "") String body,
+      @RequestParam(required = false) Long replyId,
+      @RequestParam("files") List<MultipartFile> files)
+      throws IOException {
+    var me = s.me();
+    check(!files.isEmpty() && files.size() <= 100, "Choose between 1 and 100 files.");
+    long total = 0;
+    for (var file : files) {
+      total += file.getSize();
+      check(file.getSize() <= 10 * 1024 * 1024, "Each file must be 10 MB or smaller.");
+      String name = field(file.getOriginalFilename(), 500, true).replace('\\', '/');
+      check(
+          !name.startsWith("/")
+              && !name.contains(":")
+              && Arrays.stream(name.split("/", -1))
+                  .noneMatch(part -> part.isBlank() || part.equals("..") || part.equals("."))
+              && name.chars().noneMatch(Character::isISOControl),
+          "Invalid file path.");
+    }
+    check(total <= 25 * 1024 * 1024, "Attachments must total 25 MB or less.");
+    if (!peer.startsWith("g-")) s.lockPeople(me);
+    var w = access(me, peer, true);
+    boolean existing =
+        s.exists(
+            "posts where channel=? and author=? and request_id=?",
+            w.channel,
+            me,
+            requestId.toString());
+    long id = submit(peer, new Submission(requestId, body, replyId), true);
+    var previous = s.rows("select * from attachments where post_id=? order by name,id", id);
+    if (existing) {
+      var remaining = new ArrayList<>(previous);
+      for (var file : files) {
+        String name = file.getOriginalFilename().replace('\\', '/');
+        String content = Base64.getEncoder().encodeToString(file.getBytes());
+        var match =
+            remaining.stream()
+                .filter(
+                    row ->
+                        name.equals(row.get("name"))
+                            && content.equals(s.content.decrypt((String) row.get("content"))))
+                .findFirst();
+        check(match.isPresent(), "Original attachments differ. Check the message status.");
+        remaining.remove(match.get());
+      }
+      check(remaining.isEmpty(), "Original attachments differ. Check the message status.");
+      return id;
+    }
+    for (var file : files) {
+      String type = Objects.requireNonNullElse(file.getContentType(), "application/octet-stream");
+      // Only raster images are previewed. All other types are downloaded as binary files.
+      if (!Set.of("image/png", "image/jpeg", "image/gif", "image/webp", "image/avif")
+          .contains(type)) type = "application/octet-stream";
+      s.update(
+          "insert into attachments(id,post_id,name,media_type,size_bytes,content)"
+              + " values(?,?,?,?,?,?)",
+          UUID.randomUUID().toString(),
+          id,
+          file.getOriginalFilename().replace('\\', '/'),
+          type,
+          file.getSize(),
+          s.content.encrypt(Base64.getEncoder().encodeToString(file.getBytes())));
+    }
+    return id;
+  }
+
+  @GetMapping("/threads/{peer}/attachments/{id}")
+  ResponseEntity<byte[]> download(@PathVariable String peer, @PathVariable UUID id) {
+    var me = s.me();
+    var w = access(me, peer, false);
+    var file = s.one("select * from attachments where id=?", id.toString());
+    available(me, w, ((Number) file.get("post_id")).longValue(), false);
+    String name = (String) file.get("name");
+    name = name.substring(name.lastIndexOf('/') + 1);
+    return ResponseEntity.ok()
+        .contentType(MediaType.parseMediaType((String) file.get("media_type")))
+        .header(
+            HttpHeaders.CONTENT_DISPOSITION,
+            ContentDisposition.attachment()
+                .filename(name, StandardCharsets.UTF_8)
+                .build()
+                .toString())
+        .body(Base64.getDecoder().decode(s.content.decrypt((String) file.get("content"))));
+  }
+
+  record ForwardInput(UUID requestId, List<Long> ids, List<String> peers) {}
+
+  @PostMapping("/threads/{peer}/messages/forward")
+  void forward(@PathVariable String peer, @RequestBody ForwardInput input) {
+    var me = s.me();
+    check(
+        input.requestId != null
+            && input.ids != null
+            && !input.ids.isEmpty()
+            && input.ids.size() <= 100
+            && !input.ids.contains(null)
+            && input.peers != null
+            && !input.peers.isEmpty()
+            && input.peers.size() <= 20
+            && input.peers.stream()
+                .allMatch(destination -> destination != null && !destination.isBlank()),
+        "Choose messages and recipients.");
+    var source = access(me, peer, true);
+    var ids = new TreeSet<>(input.ids);
+    for (String destination : new TreeSet<>(input.peers)) {
+      for (long id : ids) {
+        var original = available(me, source, id, true);
+        var request =
+            UUID.nameUUIDFromBytes(
+                (input.requestId + ":" + destination + ":" + id).getBytes(StandardCharsets.UTF_8));
+        long next =
+            submit(
+                destination,
+                new Submission(request, s.content.decrypt((String) original.get("body")), null),
+                s.exists("attachments where post_id=?", id));
+        s.update("update posts set forwarded=true where id=?", next);
+        if (!s.exists("attachments where post_id=?", next))
+          for (var file : s.rows("select * from attachments where post_id=?", id))
+            s.update(
+                "insert into attachments(id,post_id,name,media_type,size_bytes,content)"
+                    + " values(?,?,?,?,?,?)",
+                UUID.randomUUID().toString(),
+                next,
+                file.get("name"),
+                file.get("media_type"),
+                file.get("size_bytes"),
+                file.get("content"));
+      }
+    }
   }
 
   record PinInput(Boolean pinned) {}
@@ -321,9 +689,13 @@ where p.room=? and p.ended is null order by a.handle
             me,
             w.channel);
     if (changed == 0) {
-      if (!input.pinned || s.exists("positions where reader=? and channel=?", me, w.channel)) return;
+      if (!input.pinned || s.exists("positions where reader=? and channel=?", me, w.channel))
+        return;
       s.update(
-          "insert into positions(reader,channel,seen,pinned_at) values(?,?,0,?)", me, w.channel, at);
+          "insert into positions(reader,channel,seen,pinned_at) values(?,?,0,?)",
+          me,
+          w.channel,
+          at);
     }
     s.notifyUsers(me);
   }

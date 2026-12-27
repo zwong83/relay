@@ -1,6 +1,6 @@
 # Relay
 
-An invite-based messaging app built with React, Java and Elixir. Relay supports direct conversations, private groups, file sharing, browser calls and account support workflows.
+An invite-based messaging app built with React, Java and Elixir. Relay supports direct conversations, public and private groups, file sharing, browser calls and account support workflows.
 
 ## Features
 
@@ -11,7 +11,7 @@ An invite-based messaging app built with React, Java and Elixir. Relay supports 
 - Message replies, edits, recall for everyone, forwarding, copying and multiple selection
 - Private message pins and deletion for yourself, independent of conversation pins
 - Persistent image previews and downloadable file and folder attachments (up to 100 files, 10 MB per file and 25 MB per message)
-- Group invitations, membership-scoped history, ownership transfers and read-only archives
+- Group photos, invitation links and cards, join requests, membership-scoped history, ownership transfers and read-only archives
 - Live updates, typing indicators and polling when the event service is unavailable
 - One-to-one voice/video calls, microphone and camera controls, and screen sharing through WebRTC
 - DevFlow issue links and explicitly shared issue snapshots rendered as message cards
@@ -35,6 +35,14 @@ Each inbox thread includes its latest 50 messages; older history is loaded in pa
 
 The API encrypts message bodies, attachment contents, and support evidence and outcomes before database storage using `RELAY_CONTENT_KEY`. The API needs the same key after every restart to read that content. Call media travels between browsers; call signaling and typing presence are held in API memory. Calls currently use no configured STUN/TURN servers, so connectivity depends on the browsers' network paths.
 
+## Group access
+
+Open conversation details to see the group profile and member grid. Select **View all** to expand the grid. The owner can change the photo, edit the profile and visibility, and select members to manage their roles. A group holds up to 100 members including the owner and up to three admins.
+
+All members can use **Share group** to copy a link or send a card to a contact. Signed-in users with the link can join public groups directly. Private groups are the default. The owner or an admin can accept or reject private join requests from **Requests** or group details. The owner's **Invite** button sends a separate, preapproved invitation that expires in seven days.
+
+The owner can reset the group link under **Edit group** to invalidate previous links and cards. Links use the current Relay address, so recipients need access to that server. A loopback address works only on the same device.
+
 ## Run the full stack locally
 
 Use Docker with Docker Compose v2. The Dockerfiles provide the Java, Node.js and Elixir build toolchains.
@@ -57,7 +65,7 @@ Open [Relay](http://127.0.0.1:4310) and the [local email inbox](http://127.0.0.1
 
 ### Create accounts and try a conversation
 
-1. Choose **Join with invite** and register with `alex@relay.test`. Request a verification code and read it in Mailpit. Choose a username, display name and password, and confirm that you are at least 18. Passwords must contain 15–128 characters and pass the common-password checks.
+1. Choose **Join with invite** and register with `alex@relay.test`. Request a verification code and read it in Mailpit. Choose a username, display name and password, and confirm that you are at least 18. New passwords must be 8–128 characters long, include a lowercase letter, an uppercase letter, a number and a symbol, and pass the common-password checks. Spaces count toward length but not as symbols.
 2. Sign in. In a separate browser profile or private window, register and sign in with `maya@relay.test`. Tabs in the same browser profile share the session cookie.
 3. From Alex's account, choose **Create → Add contact**, enter Maya's exact username, and send a connection request. Accept it from Maya's **Requests** panel, then send messages or start a call.
 

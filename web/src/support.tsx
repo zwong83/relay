@@ -1,4 +1,21 @@
 import { useEffect, useState } from 'react'
+import {
+  Activity,
+  Ban,
+  ChevronDown,
+  CircleCheck,
+  CircleX,
+  Clock,
+  EyeOff,
+  Flag,
+  ImageOff,
+  MailWarning,
+  MessageSquareWarning,
+  ShieldAlert,
+  TriangleAlert,
+  UserRoundX,
+} from 'lucide-react'
+import { Dropdown, type Choice } from './dropdown'
 import { call, logout, when, type Info, type Self } from './api'
 import { Action, Field, Verification, current, type Data } from './account'
 type Ticket = {
@@ -17,16 +34,51 @@ type Ticket = {
   responded?: number
   audit: { actor: string; activity: string; at_ms: number }[]
 }
-const categories = [
-  'Spam',
-  'Harassment',
-  'Impersonation',
-  'Fraud or scams',
-  'Inappropriate content',
-  'Threats',
-  'Privacy violations',
-  'Other misconduct',
-]
+const categories: Choice[] = [
+  { title: 'Spam', hint: 'Unwanted or repetitive messages', Icon: MailWarning },
+  { title: 'Harassment', hint: 'Bullying or targeted abuse', Icon: MessageSquareWarning },
+  { title: 'Impersonation', hint: 'Pretending to be someone else', Icon: UserRoundX },
+  { title: 'Fraud or scams', hint: 'Attempts to trick or defraud you', Icon: ShieldAlert },
+  { title: 'Inappropriate content', hint: 'Offensive or disturbing material', Icon: ImageOff },
+  { title: 'Threats', hint: 'Threats of harm or violence', Icon: TriangleAlert },
+  {
+    title: 'Privacy violations',
+    hint: 'Sharing personal information without consent',
+    Icon: EyeOff,
+  },
+  { title: 'Other misconduct', hint: 'Something else you want to report', Icon: Flag },
+].map((category) => ({ ...category, value: category.title }))
+
+function decisions(kind: string): Choice[] {
+  const options = [
+    { value: 'dismiss', title: 'Dismiss', hint: 'Take no further action', Icon: CircleX },
+  ]
+  if (kind === 'Report') {
+    options.push(
+      {
+        value: 'temporary',
+        title: 'Suspend temporarily',
+        hint: 'Restrict access until the expiry below',
+        Icon: Clock,
+      },
+      {
+        value: 'permanent',
+        title: 'Suspend permanently',
+        hint: 'Restrict access without an expiry',
+        Icon: Ban,
+      },
+    )
+  } else {
+    options.push({
+      value: 'approve',
+      title: 'Approve ' + kind,
+      hint: 'Grant the request after review',
+      Icon: CircleCheck,
+    })
+  }
+  return options
+}
+
 export function Help({
   user,
   info,
@@ -108,14 +160,7 @@ export function Help({
                 name="target"
                 value={target.startsWith('g-') ? '' : target}
               />
-              <label>
-                Category
-                <select name="category">
-                  {categories.map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </select>
-              </label>
+              <Dropdown label="Category" name="category" options={categories} defaultValue="Spam" />
               <label className="check">
                 <input type="checkbox" name="urgent" value="yes" />
                 Immediate safety or account compromise
@@ -203,6 +248,7 @@ export function Review() {
   }
   async function decide(d: Data) {
     if (!ticket) return
+    if (!d.action) throw new Error('Choose a decision before recording it.')
     const until = d.expiry ? String(Date.parse(d.expiry)) : undefined
     await call('support/' + ticket.ref, { ...d, until })
     open(undefined)
@@ -212,6 +258,7 @@ export function Review() {
     return (
       <>
         <details
+          className="disclosure"
           onToggle={(e) => {
             if (e.currentTarget.open)
               void call<NonNullable<typeof metrics>>('operations')
@@ -219,7 +266,11 @@ export function Review() {
                 .catch((e) => fail(e.message))
           }}
         >
-          <summary>Service activity</summary>
+          <summary>
+            <Activity aria-hidden="true" />
+            Service activity
+            <ChevronDown aria-hidden="true" />
+          </summary>
           {metrics && (
             <>
               <p>Server timing since restart · p95 upper bounds</p>
@@ -247,7 +298,10 @@ export function Review() {
             </>
           )}
         </details>
-        <p>Review reports, appeals, and support cases. Claim a case to see its submitted evidence. All access is recorded.</p>
+        <p>
+          Review reports, appeals, and support cases. Claim a case to see its submitted evidence.
+          All access is recorded.
+        </p>
         <button onClick={load}>Refresh queue</button>
         {error && <p role="alert">{error}</p>}
         {!queue.length && <p>No cases assigned or waiting.</p>}
@@ -290,23 +344,12 @@ export function Review() {
       )}
       {t.stage === 'Under Review' ? (
         <Action label="Record decision" primary run={decide}>
-          <label>
-            Action
-            <select required name="action" defaultValue="">
-              <option value="" disabled>
-                Choose a decision
-              </option>
-              <option value="dismiss">Dismiss</option>
-              {t.kind === 'Report' ? (
-                <>
-                  <option value="temporary">Suspend temporarily</option>
-                  <option value="permanent">Suspend permanently</option>
-                </>
-              ) : (
-                <option value="approve">Approve {t.kind}</option>
-              )}
-            </select>
-          </label>
+          <Dropdown
+            label="Action"
+            name="action"
+            options={decisions(t.kind)}
+            placeholder="Choose a decision"
+          />
           {t.kind === 'Report' && (
             <Field
               name="expiry"

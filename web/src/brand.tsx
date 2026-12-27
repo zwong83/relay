@@ -14,7 +14,7 @@ export function Avatar({
   const color = colors[(name.charCodeAt(0) + (name.charCodeAt(1) || 0)) % colors.length]
   return (
     <span aria-hidden="true" className={'avatar ' + color + (group ? ' avatar-group' : '')}>
-      {group ? (
+      {group && !image ? (
         <Hash />
       ) : image ? (
         <img alt="" src={image} />

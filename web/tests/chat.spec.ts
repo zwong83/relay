@@ -1,8 +1,9 @@
 import { test, expect, chromium, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
+import { mkdir, writeFile } from 'node:fs/promises'
 
 const headers = { 'X-Relay': '1' }
-const password = 'test only ' + randomUUID()
+const password = 'Test only 9!' + randomUUID()
 const mail = 'http://127.0.0.1:4324/api/v1'
 async function join(p: Page, handle: string) {
   const email = handle + '@relay.test'
@@ -35,6 +36,192 @@ async function send(p: Page, text: string) {
   await p.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(p.locator('article').last()).toContainText(text)
 }
+
+test('Message actions, quoted replies, private pins and durable folder and image uploads', async ({
+  page: a,
+  browser,
+}, testInfo) => {
+  const b = await browser.newPage({ baseURL: 'http://127.0.0.1:4320' })
+  try {
+    await join(a, 'devon')
+    await join(b, 'skye')
+    await a.getByRole('button', { name: 'Create', exact: true }).click()
+    await a.locator('aside').getByRole('button', { name: 'Add contact' }).click()
+    await a.getByLabel('Exact username').fill('skye')
+    await a.getByText('Find contact').click()
+    await a.getByRole('button', { name: 'Connect', exact: true }).click()
+    await b.locator('nav').getByText('Requests').click()
+    await b.getByText('Accept', { exact: true }).click()
+    await a.getByLabel('Close', { exact: true }).click()
+    await send(a, 'First draft')
+    await expect(b.locator('article')).toHaveCount(1)
+    const id = (await a.locator('article').first().getAttribute('title'))!.replace(
+      'Message ID ',
+      '',
+    )
+    async function action(page: Page, message: string, label: string) {
+      await page.getByLabel('Actions for message ' + message, { exact: true }).click()
+      await page
+        .getByRole('group', { name: 'Message actions', exact: true })
+        .getByRole('button', { name: label, exact: true })
+        .click()
+    }
+    await action(a, id, 'Edit')
+    await a.getByRole('textbox', { name: 'Message', exact: true }).fill('Corrected message')
+    await a.getByRole('button', { name: 'Save edit', exact: true }).click()
+    await expect(b.locator('article .body')).toHaveText('Corrected message')
+    await action(b, id, 'Reply')
+    await send(b, 'Quoted reply')
+    await expect(a.locator('article').last().locator('blockquote')).toContainText(
+      'Corrected message',
+    )
+    await action(a, id, 'Pin message')
+    await expect(a.locator('.pinned-messages')).toContainText('1 pinned message')
+    await expect(b.locator('.pinned-messages')).toHaveCount(0)
+    await a.reload()
+    await expect(a.locator('.pinned-messages')).toContainText('1 pinned message')
+    await a.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    await action(a, id, 'Copy')
+    await expect
+      .poll(() => a.evaluate(() => navigator.clipboard.readText()))
+      .toBe('Corrected message')
+    await action(a, id, 'Forward')
+    await a
+      .getByRole('dialog', { name: 'Forward messages' })
+      .getByLabel('SKYE', { exact: true })
+      .check()
+    await a
+      .getByRole('dialog', { name: 'Forward messages' })
+      .getByRole('button', { name: 'Forward', exact: true })
+      .click()
+    await expect(b.locator('article').last()).toContainText('Forwarded')
+    await expect(b.locator('article')).toHaveCount(3)
+    await action(a, id, 'Select')
+    const replyId = (await a.locator('article').nth(1).getAttribute('title'))!.replace(
+      'Message ID ',
+      '',
+    )
+    await a.getByLabel('Select message ' + replyId, { exact: true }).check()
+    await expect(a.getByRole('group', { name: 'Selected messages' })).toContainText('2 selected')
+    await a.setViewportSize({ width: 390, height: 844 })
+    expect(await a.evaluate(() => document.body.scrollWidth)).toBe(390)
+    await a.screenshot({ path: testInfo.outputPath('message-selection-mobile.png') })
+    await a.setViewportSize({ width: 1280, height: 720 })
+    a.once('dialog', (dialog) => dialog.accept())
+    await a
+      .getByRole('group', { name: 'Selected messages' })
+      .getByRole('button', { name: 'Delete', exact: true })
+      .click()
+    await expect(a.locator('article')).toHaveCount(1)
+    await expect(b.locator('article')).toHaveCount(3)
+    const forwardedId = (await a.locator('article').first().getAttribute('title'))!.replace(
+      'Message ID ',
+      '',
+    )
+    a.once('dialog', (dialog) => dialog.accept())
+    await action(a, forwardedId, 'Recall for everyone')
+    await expect(b.locator('article').last()).toContainText('Message recalled')
+
+    const folder = testInfo.outputPath('project')
+    await mkdir(folder + '/docs', { recursive: true })
+    await writeFile(folder + '/docs/notes.txt', 'Preserved folder file')
+    await writeFile(folder + '/readme.txt', 'Root file')
+    await a.getByLabel('Add attachment', { exact: true }).click()
+    await expect(a.getByRole('button', { name: 'Upload folder', exact: true })).toBeVisible()
+    await a.getByLabel('Upload folder', { exact: true }).setInputFiles(folder)
+    await expect(a.locator('.staged-files')).toContainText('project/docs/notes.txt')
+    await a.route('**/api/threads/skye/messages/upload', (route) => route.abort(), { times: 1 })
+    await a.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect(a.getByRole('button', { name: 'Check status' })).toBeVisible()
+    await a.reload()
+    await a.getByRole('button', { name: 'Retry', exact: true }).click()
+    await expect(b.locator('article').last()).toContainText('project/docs/notes.txt')
+    await expect(b.locator('article')).toHaveCount(4)
+    const download = b.waitForEvent('download')
+    await b.getByTitle('Download project/docs/notes.txt').click()
+    expect((await download).suggestedFilename()).toBe('notes.txt')
+    await a.getByLabel('Upload images', { exact: true }).setInputFiles({
+      name: 'pixel.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB1sAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    })
+    await a.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect(b.getByRole('img', { name: 'pixel.png', exact: true })).toBeVisible()
+    await b.reload()
+    await expect(b.getByRole('img', { name: 'pixel.png', exact: true })).toBeVisible()
+    await b.setViewportSize({ width: 390, height: 844 })
+    expect(await b.evaluate(() => document.body.scrollWidth)).toBe(390)
+    await b.screenshot({ path: testInfo.outputPath('messages-mobile.png') })
+    const imageId = (await a.locator('article').last().getAttribute('title'))!.replace(
+      'Message ID ',
+      '',
+    )
+    await action(b, imageId, 'Pin message')
+    for (let i = 0; i < 52; i++) {
+      const response = await a.request.post('/api/threads/skye/messages', {
+        headers,
+        data: { body: 'History ' + i, requestId: randomUUID() },
+      })
+      expect(response.ok()).toBeTruthy()
+    }
+    await expect(b.locator('article').last()).toContainText('History 51')
+    await b.reload()
+    await expect(b.locator('article')).toHaveCount(50)
+    await b.locator('.pinned-messages summary').click()
+    await b
+      .locator('.pinned-messages')
+      .getByRole('button', { name: 'DEVON: pixel.png', exact: true })
+      .click()
+    await expect(
+      b
+        .getByRole('dialog', { name: 'Pinned message' })
+        .getByRole('img', { name: 'pixel.png', exact: true }),
+    ).toBeVisible()
+    await b
+      .getByRole('dialog', { name: 'Pinned message' })
+      .getByLabel('Close', { exact: true })
+      .click()
+    await b.getByRole('button', { name: 'Load earlier messages', exact: true }).click()
+    await expect(b.locator('article')).toHaveCount(57)
+    const edited = await a.request.post('/api/threads/skye/messages/' + imageId + '/action', {
+      headers,
+      data: { action: 'edit', body: 'Updated attachment caption' },
+    })
+    expect(edited.ok()).toBeTruthy()
+    await expect(b.locator('#message-' + imageId)).toContainText('Updated attachment caption')
+    const recalled = await a.request.post('/api/threads/skye/messages/' + imageId + '/action', {
+      headers,
+      data: { action: 'recall' },
+    })
+    expect(recalled.ok()).toBeTruthy()
+    await expect(b.locator('#message-' + imageId)).toContainText('Message recalled')
+    await expect(b.getByRole('img', { name: 'pixel.png', exact: true })).toHaveCount(0)
+    const batchStatus = await a.evaluate(async () => {
+      const form = new FormData()
+      form.append('requestId', crypto.randomUUID())
+      form.append('body', 'Small folder')
+      for (let index = 0; index < 100; index++)
+        form.append(
+          'files',
+          new Blob(['File ' + index], { type: 'text/plain' }),
+          'folder/file-' + index + '.txt',
+        )
+      return (
+        await fetch('/api/threads/skye/messages/upload', {
+          method: 'POST',
+          headers: { 'X-Relay': '1' },
+          body: form,
+        })
+      ).status
+    })
+    expect(batchStatus).toBe(200)
+  } finally {
+    await b.close()
+  }
+})
 
 test('Connected peers share an issue, call, change media and hang up', async ({ baseURL }) => {
   const browser = await chromium.launch({
@@ -121,6 +308,72 @@ test('Connected peers share an issue, call, change media and hang up', async ({ 
   }
 })
 
+test('Group photo, shared card, admin review and public link', async ({
+  page: a,
+  browser,
+  baseURL,
+}) => {
+  const b = await browser.newPage({ baseURL })
+  const c = await browser.newPage({ baseURL })
+  try {
+    await join(a, 'jules')
+    await join(b, 'remy')
+    await join(c, 'kai')
+    await a.request.post('/api/contacts/remy/request', { headers, data: {} })
+    await b.request.post('/api/contacts/jules/accept', { headers, data: {} })
+    await a.reload()
+    await b.reload()
+    await a.getByRole('button', { name: 'Create', exact: true }).click()
+    await a.locator('aside').getByRole('button', { name: 'New group' }).click()
+    await a.getByLabel('Group name').fill('Studio')
+    await a.getByLabel('Description').fill('Meet on Fridays')
+    await a.getByText('Create group', { exact: true }).click()
+    await expect(a.locator('.group-profile')).toContainText('Meet on Fridays')
+    await a.getByLabel('Group photo', { exact: true }).setInputFiles({
+      name: 'studio.png',
+      mimeType: 'image/png',
+      buffer: await a.locator('.group-profile .avatar').screenshot(),
+    })
+    await expect(a.locator('.group-photo img')).toBeVisible()
+    await a.getByRole('button', { name: 'Share group' }).click()
+    await a.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    await a.getByText('Copy group link').click()
+    await expect(a.getByText('Link copied')).toBeVisible()
+    const link = await a.evaluate(() => navigator.clipboard.readText())
+    await a.getByRole('button', { name: 'Send REMY' }).click()
+    await a.getByRole('button', { name: 'Group details' }).click()
+    await b.locator('.group-card').click()
+    await expect(b.locator('.group-access')).toContainText('Studio')
+    await b.getByText('Request to join').click()
+    await expect(b.locator('.group-access')).toContainText('Request sent')
+    await a.locator('.group-requests').getByText('Accept').click()
+    await b.getByText('Open group', { exact: true }).click()
+    await a.locator('.member-grid').getByText('REMY').click()
+    await a.getByText('Make admin', { exact: false }).click()
+    await expect(a.locator('.member-grid')).toContainText('Admin')
+    await c.goto(link)
+    await c.getByText('Request to join').click()
+    await b.locator('nav').getByText('Requests').click()
+    await b.locator('.review-group').click()
+    await expect(b.locator('.group-details')).not.toContainText('Edit group')
+    await b.locator('.group-requests').getByText('Reject').click()
+    await expect(b.locator('.group-requests')).toHaveCount(0)
+    await expect(c.locator('.group-access')).toContainText('Your request was declined.')
+    await a.getByRole('button', { name: 'Edit group' }).click()
+    await a.getByRole('combobox', { name: 'Group access' }).click()
+    await a.getByRole('option', { name: /Public/ }).click()
+    await a.getByText('Save changes').click()
+    await expect(a.locator('.group-profile')).toContainText('Public group')
+    await c.reload()
+    await c.getByText('Join group', { exact: true }).click()
+    await expect(c.locator('main header')).toContainText('Studio')
+    await expect(a.locator('.member-grid')).toContainText('KAI')
+  } finally {
+    await b.close()
+    await c.close()
+  }
+})
+
 test('Verified contacts, direct chat and group membership periods', async ({
   page: a,
   browser,
@@ -186,7 +439,11 @@ test('Verified contacts, direct chat and group membership periods', async ({
   await expect(a.getByTitle('Pin conversation')).toBeVisible()
   async function invite() {
     await a.getByTitle('Conversation details').click()
-    await a.getByText('Invite MAYA').click()
+    await a.getByRole('button', { name: 'Invite contacts' }).click()
+    await expect(a.getByRole('button', { name: 'Invite MAYA' })).toBeVisible()
+    await a.getByLabel('Search contacts').fill('maya')
+    await a.getByRole('button', { name: 'Invite MAYA' }).click()
+    await expect(a.getByRole('button', { name: 'Invited MAYA' })).toBeVisible()
     await a.getByLabel('Close', { exact: true }).click()
     await b.locator('nav').getByText('Requests').click()
     await b.getByText('Join', { exact: true }).click()
@@ -201,6 +458,7 @@ test('Verified contacts, direct chat and group membership periods', async ({
   await send(b, 'First admission')
   await expect(a.getByText('First admission', { exact: true }).first()).toBeVisible()
   await a.getByTitle('Conversation details').click()
+  await a.locator('.member-grid').getByRole('button', { name: 'MAYA' }).click()
   a.once('dialog', (d) => d.accept())
   await a.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(b.getByText('Photo walk')).toHaveCount(0)
@@ -246,19 +504,31 @@ test('Report, restricted evidence, suspension and independent appeal', async ({
     expect(res.status(), await res.text()).toBe(200)
     return res
   }
-  const ref = (
-    await (
-      await post(a, '', {
-        kind: 'Report',
-        target: 'noah',
-        category: 'Threats',
-        evidence: 'Controlled test',
-      })
-    ).json()
-  ).ref
+  await a.getByTitle('Account settings').click()
+  await a.getByText('Support & my cases').click()
+  await a.getByLabel('Username to report').fill('noah')
+  const category = a.getByRole('combobox', { name: 'Category' })
+  await category.click()
+  await a.getByRole('option', { name: /^Threats/ }).click()
+  await a.getByLabel('Details for the assigned reviewer').fill('Controlled test')
+  const report = a.waitForResponse(
+    (r) => r.url().endsWith('/api/support') && r.request().method() === 'POST',
+  )
+  await a.getByText('Submit report').click()
+  const { ref } = await (await report).json()
   expect((await subject.request.get('/api/support/' + ref, { headers })).ok()).toBeFalsy()
-  await post(reviewer, '/' + ref, { action: 'claim' })
-  await post(reviewer, '/' + ref, { action: 'permanent', outcome: 'Reviewed' })
+  await reviewer.getByText('Review queue').click()
+  await reviewer.locator('button.case').filter({ hasText: ref }).click()
+  await expect(reviewer.getByText('Report · Threats')).toBeVisible()
+  await reviewer.getByLabel('Outcome sent to requester').fill('Reviewed')
+  await reviewer.getByText('Record decision').click()
+  await expect(reviewer.getByRole('alert')).toContainText('Choose a decision')
+  const action = reviewer.getByRole('combobox', { name: 'Action' })
+  await action.press('Enter')
+  await action.press('End')
+  await action.press('Enter')
+  await expect(action).toContainText('Suspend permanently')
+  await reviewer.getByText('Record decision').click()
   await expect(subject.getByText('Welcome back')).toBeVisible()
   await login(subject, 'noah')
   await expect(subject.getByText('Account suspended')).toBeVisible()
@@ -290,7 +560,7 @@ test('Profile editing, deactivation, verified recovery and resetting a password'
   await page.getByText('Save profile').click()
   await expect(page.getByRole('status')).toContainText('Profile saved')
   await page.getByText('Delete', { exact: true }).click()
-  await page.getByLabel('Current password').fill(password)
+  await page.getByLabel('Current password', { exact: true }).fill(password)
   await page.getByRole('checkbox').check()
   page.once('dialog', (d) => d.accept())
   await page.getByText('Deactivate account', { exact: true }).click()
@@ -309,9 +579,33 @@ test('Profile editing, deactivation, verified recovery and resetting a password'
   await page.getByRole('button', { name: 'Restore account' }).click()
   await page.getByText('Forgot password?').click()
   await proof()
-  const updated = 'another passphrase ' + randomUUID()
-  await page.locator('[name=password]').fill(updated)
-  await page.locator('[name=confirm]').fill(updated)
+  const fresh = page.locator('[name=password]')
+  const checks = page.locator('.password-checks li')
+  await expect(checks.filter({ hasText: 'Not met' })).toHaveCount(5)
+  await fresh.fill('River12 ')
+  await expect(checks.filter({ hasText: 'Not met' })).toHaveCount(1)
+  await expect(checks.last()).toContainText('Not met')
+  expect(await fresh.evaluate((input: HTMLInputElement) => input.checkValidity())).toBe(false)
+  await fresh.fill('Zb9#' + 'x'.repeat(125))
+  expect(await fresh.evaluate((input: HTMLInputElement) => input.checkValidity())).toBe(false)
+  const updated = 'Zb9#' + randomUUID().slice(0, 4)
+  await fresh.fill(updated)
+  await expect(checks.filter({ hasText: 'Not met' })).toHaveCount(0)
+  expect(await fresh.evaluate((input: HTMLInputElement) => input.checkValidity())).toBe(true)
+  const confirmation = page.locator('[name=confirm]')
+  const indicator = page.locator('.password-match')
+  await expect(indicator).toBeEmpty()
+  await confirmation.fill(updated + ' ')
+  await expect(indicator).toHaveText('Passwords do not match')
+  expect(await confirmation.evaluate((input: HTMLInputElement) => input.checkValidity())).toBe(
+    false,
+  )
+  await confirmation.fill(updated)
+  await expect(indicator).toHaveText('Passwords match')
+  await fresh.fill(updated + 'x')
+  await expect(indicator).toHaveText('Passwords do not match')
+  await fresh.fill(updated)
+  await expect(indicator).toHaveText('Passwords match')
   await page.getByRole('button', { name: 'Reset password' }).click()
   await page.getByLabel('Username or email').fill(email)
   await page.locator('[name=password]').fill(updated)

@@ -52,8 +52,10 @@ class Retention {
         id,
         id);
     s.update("delete from positions where reader=?", id);
+    s.update("delete from message_marks where reader=?", id);
     s.update("delete from blocks where holder=? or peer=?", id, id);
     s.update("delete from invitations where invited=? or inviter=?", id, id);
+    s.update("delete from join_requests where applicant=?", id);
     s.update("update rooms set successor=null where successor=?", id);
     s.update("update rooms set owner_id=? where owner_id=? and closed>0", tomb, id);
     s.update(

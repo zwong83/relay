@@ -1,42 +1,164 @@
 # Relay
 
-A local messaging sandbox built with React, Java and Elixir. Try a direct conversation in two browser tabs, switch between fictional profiles and reopen the thread after a restart.
+An invite-based messaging app built with React, Java and Elixir. Relay supports direct conversations, private groups, file sharing, browser calls and account support workflows.
 
-**Local development only.** Anyone who can reach the sandbox can select any demo profile and see its history. There is no account authentication. Use fictional text and keep all services on loopback. Do not expose them through a tunnel or deploy this build publicly.
+## Features
 
-## Run locally
-
-Use JDK 21, Maven 3.9+, Node.js 22.15+ and Docker Compose. Run the following from the repository root.
-
-1. Start live updates with `docker compose up -d --build`.
-2. Build the API with `mvn -f api/pom.xml package`, then run `java -jar api/target/relay-api-0.1.0-SNAPSHOT.jar` in the same terminal.
-3. In another terminal, run `cd web`, `npm ci` and `npm run dev`.
-4. Open [Relay](http://127.0.0.1:4310) in two tabs. Keep Alex in one. In the other, use **Demo profile** to switch to Maya. On a small screen, open the menu first.
-
-Alex and Maya are already connected. For the contact request flow, choose Iris, select **Add contact** and enter `noah`. In a second tab choose Noah, open **Requests** and accept.
-
-Stop the foreground processes with Ctrl+C and run `docker compose down` from the repository root. Local history stays in the ignored `data/` folder relative to the API working directory.
-
-## What works
-
-- Direct messages with persistent history, private unread positions and per-tab drafts
-- Contact requests, consent, cancellation, decline, removal and blocking
+- Email-verified registration, password sign-in and reset, profile editing, device sessions and session revocation
+- Contact requests, acceptance, cancellation, decline, removal and blocking
+- Persistent direct and group messages, paginated history, private unread positions and per-tab drafts
 - Retry of an uncertain submission without duplicate messages
-- Live updates with periodic refresh if the event service is unavailable
-- Responsive layouts with browser navigation controls inside the app
+- Message replies, edits, recall for everyone, forwarding, copying and multiple selection
+- Private message pins and deletion for yourself, independent of conversation pins
+- Persistent image previews and downloadable file and folder attachments (up to 100 files, 10 MB per file and 25 MB per message)
+- Group invitations, membership-scoped history, ownership transfers and read-only archives
+- Live updates, typing indicators and polling when the event service is unavailable
+- One-to-one voice/video calls, microphone and camera controls, and screen sharing through WebRTC
+- DevFlow issue links and explicitly shared issue snapshots rendered as message cards
+- Reports, appeals, privacy requests, lost-email recovery and group succession requests, with an assigned reviewer queue and audit trail
+- Responsive conversation navigation, search and filters, focus mode, and persistent light/dark themes
 
-## Components
+## Architecture
 
-| Directory | Role | Local port |
+| Component | Role | Local endpoint |
 | --- | --- | --- |
-| `web/` | React and TypeScript client with a Vite development proxy | 4310 |
-| `api/` | Spring Boot and JDBC. A file-backed H2 database stores demo conversations, contact state and read positions. | 4311 |
-| `realtime/` | Elixir, Bandit and Plug. Server-sent events signal a refresh after a committed change. Only opaque topics pass through this service. | 4312 |
+| [`web/`](web/) | React 19, TypeScript and Vite; Caddy serves built assets in Docker and proxies API requests and event streams. | `http://127.0.0.1:4310` |
+| [`api/`](api/) | Java 21, Spring Boot 3.5 and JDBC; authentication, access rules, messaging, groups, call signaling, support and scheduled retention. | `127.0.0.1:4311` on the host; internal in the full Docker stack |
+| [`realtime/`](realtime/) | Elixir 1.18, Bandit and Plug; server-sent refresh and typing signals on opaque topics. | `127.0.0.1:4312` |
+| PostgreSQL 16 | Persistent accounts, sessions, contacts, conversations, attachments, read positions and support records. | `127.0.0.1:4313` |
+| Mailpit | Local verification and support email capture. | Web inbox: `http://127.0.0.1:4314`; SMTP: `127.0.0.1:4315` |
+| [`ops/`](ops/) | Hosted PostgreSQL role setup, pgBackRest backups, restore rehearsals and a disposable load verification script. | Internal services |
 
-This first increment loads demo histories in full and uses a fixed set of participants. Registration, email verification, groups, production access controls, moderation, calling, screen sharing and external integrations are outside this build.
+The browser reads an inbox snapshot from the API. After a database transaction commits, the API signals affected users through the Elixir service; browsers then fetch updated data. The event service receives no message content. The client also refreshes every 15 seconds while live updates are connected, or every 3 seconds otherwise.
+
+Each inbox thread includes its latest 50 messages; older history is loaded in pages of 50. A group member can read messages sent after the start of their current membership period. Leaving or removal ends access, and rejoining starts a new period.
+
+The API encrypts message bodies, attachment contents, and support evidence and outcomes before database storage using `RELAY_CONTENT_KEY`. The API needs the same key after every restart to read that content. Call media travels between browsers; call signaling and typing presence are held in API memory. Calls currently use no configured STUN/TURN servers, so connectivity depends on the browsers' network paths.
+
+## Run the full stack locally
+
+Use Docker with Docker Compose v2. The Dockerfiles provide the Java, Node.js and Elixir build toolchains.
+
+From PowerShell in the repository root:
+
+```powershell
+.\start.ps1
+```
+
+The script creates `.env` with independent random database and content secrets if the file does not exist, then runs `docker compose --profile app up -d --build --wait`. If `.env` already exists, both secrets must be present. Keep this file with your database backups; replacing the content key makes existing encrypted content unreadable.
+
+For another shell, create a root `.env` containing `RELAY_DB_PASSWORD` and `RELAY_CONTENT_KEY` with independent random values; the content key must be at least 32 characters. Then run:
+
+```sh
+docker compose --profile app up -d --build --wait
+```
+
+Open [Relay](http://127.0.0.1:4310) and the [local email inbox](http://127.0.0.1:4314). Local ports are bound to loopback. Use fictional details; Mailpit captures email locally rather than delivering it to real inboxes.
+
+### Create accounts and try a conversation
+
+1. Choose **Join with invite** and register with `alex@relay.test`. Request a verification code and read it in Mailpit. Choose a username, display name and password, and confirm that you are at least 18. Passwords must contain 15–128 characters and pass the common-password checks.
+2. Sign in. In a separate browser profile or private window, register and sign in with `maya@relay.test`. Tabs in the same browser profile share the session cookie.
+3. From Alex's account, choose **Create → Add contact**, enter Maya's exact username, and send a connection request. Accept it from Maya's **Requests** panel, then send messages or start a call.
+
+Accounts and connections are created through these flows; there are no pre-seeded profiles or conversations. The default invitation list also includes `iris@relay.test` and `noah@relay.test`. Registering with `owner@relay.test`, the default reviewer email, creates a reviewer account that can issue invitations and handle cases concerning other users.
+
+Stop the stack with `docker compose --profile app down`. PostgreSQL data remains in the Compose `relay-db` named volume. Adding `--volumes` removes that data.
+
+## Develop on the host
+
+Use JDK 21, Maven 3.9+, Node.js 22.15+ and Docker Compose. Prepare the root `.env` described above. For a new checkout, this Node.js command creates the file and refuses to overwrite an existing one:
+
+```sh
+node -e "const { randomBytes } = require('node:crypto'); require('node:fs').writeFileSync('.env', ['RELAY_DB_PASSWORD', 'RELAY_CONTENT_KEY'].map(key => key + '=' + randomBytes(32).toString('hex')).join('\n') + '\n', { flag: 'wx' })"
+```
+
+If the full Docker stack is running, stop its API and web containers first with `docker compose --profile app stop api web` to free their ports. Start the dependencies from the repository root:
+
+```sh
+docker compose up -d --build --wait
+mvn -f api/pom.xml package
+java -jar api/target/relay-api-0.1.0-SNAPSHOT.jar
+```
+
+In another terminal:
+
+```sh
+cd web
+npm ci
+npm run dev
+```
+
+Open [Relay](http://127.0.0.1:4310). Vite proxies `/api` to port 4311 and `/events/` to port 4312. The API imports `.env` from its working directory or its parent. Stop foreground processes with Ctrl+C and the dependencies with `docker compose down`.
+
+### Configuration
+
+Defaults are in [`application.properties`](api/src/main/resources/application.properties), [`vite.config.ts`](web/vite.config.ts) and [`compose.yaml`](compose.yaml).
+
+| Setting | Purpose / default |
+| --- | --- |
+| `RELAY_DB_PASSWORD` | Local PostgreSQL password; required by Compose. |
+| `RELAY_CONTENT_KEY` | Persistent content encryption secret; required by the API, at least 32 characters. |
+| `SPRING_DATASOURCE_URL` | Host default: `jdbc:postgresql://127.0.0.1:4313/relay`. H2 is used by isolated tests. |
+| `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` | Database credentials; default username `relay`, password from `RELAY_DB_PASSWORD`. |
+| `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT` | Host defaults: `127.0.0.1`, `4315`. |
+| `RELAY_EVENTS` | API's event service URL; host default `http://127.0.0.1:4312`. |
+| `RELAY_FROM`, `RELAY_SUPPORT`, `RELAY_REVIEWER` | Defaults: `noreply@relay.test`, `support@relay.test`, `owner@relay.test`. |
+| `RELAY_INVITES` | Comma-separated invited emails; defaults to Alex, Maya, Iris and Noah at `relay.test`. The reviewer email is also eligible to register. |
+| `RELAY_HOLIDAYS` | Holiday dates in `YYYY-MM-DD` form for support deadlines, which use weekdays, 09:00–18:00 in `Asia/Kuala_Lumpur`. |
+| `RELAY_SECURE` | Secure session cookies; `false` locally, `true` in hosted Compose. Sessions expire after 30 days of inactivity; up to five devices per account. |
+| `RELAY_API` | Vite's API proxy target; default `http://127.0.0.1:4311`. |
+| `VITE_DEVFLOW_ORIGIN` | Allowed origin for shared DevFlow issue links; default `https://localhost:5174`. Set when starting Vite or building the web client. Issue cards use only user-shared text. |
+
+The local Compose API service explicitly sets its database, mail and event endpoints. Its other settings use application defaults; to override them in that container, add them to the service's `environment` configuration.
 
 ## Verify
 
-- Run `mvn -f api/pom.xml package` for the API tests and executable jar.
-- In `web/`, run `npm run build` for TypeScript checks and a production asset build.
-- With the Elixir service running and the jar built, run `npm test` in `web/`. Playwright uses installed Google Chrome by default and launches an isolated in-memory API and web client on ports 4321 and 4320. The browser tests leave local conversations untouched.
+Build the API and run its Spring Boot/MockMvc tests against an in-memory H2 database:
+
+```sh
+mvn -f api/pom.xml package
+```
+
+In `web/`, install dependencies and check TypeScript and the production asset build:
+
+```sh
+npm ci
+npm run build
+```
+
+### Browser tests
+
+Playwright starts an isolated API on port 4321 and Vite on port 4320. It requires the built API jar, Java on `PATH`, installed Google Chrome by default, the event service on port 4312, and a separate Mailpit instance with its HTTP API on port 4324 and SMTP on port 4325.
+
+From the repository root, start the dependencies:
+
+```sh
+docker compose up -d --build realtime
+docker run --detach --rm --name relay-test-mailbox --publish 127.0.0.1:4324:8025 --publish 127.0.0.1:4325:1025 axllent/mailpit:v1.27
+```
+
+Then run `npm test` in `web/`. The default test database is in-memory H2 and the content key is generated for the test run, leaving local conversations untouched. `RELAY_BROWSER` selects another installed Playwright browser channel. Setting `RELAY_TEST_POSTGRES=yes` switches to `jdbc:postgresql://127.0.0.1:4323/relay_test`; provision a disposable database there and set `SPRING_DATASOURCE_PASSWORD` to its password. The default database username is `relay`.
+
+Tests cover account verification and recovery, contact consent, group membership periods, message actions and uploads, calls, moderation, and responsive navigation. See [`web/playwright.config.ts`](web/playwright.config.ts) and [CI configuration](.github/workflows/checks.yml); CI runs browser tests against PostgreSQL. Stop the test mailbox with `docker stop relay-test-mailbox` when finished.
+
+## Hosted configuration and retention
+
+[`compose.hosted.yaml`](compose.hosted.yaml) is a separate stack with Caddy TLS on ports 80/443, internal application services, PostgreSQL, and a backup maintenance service. It uses real SMTP instead of Mailpit.
+
+Populate the root `.env` with the following settings before running `docker compose -f compose.hosted.yaml up -d --build`:
+
+| Required settings | Purpose |
+| --- | --- |
+| `RELAY_SITE` | TLS hostname, such as `relay.example.com`; DNS must resolve to the host. |
+| `RELAY_DB_PASSWORD`, `RELAY_APP_PASSWORD` | Separate PostgreSQL administrator and application-role passwords. |
+| `RELAY_CONTENT_KEY`, `RELAY_BACKUP_KEY` | Persistent application content key and pgBackRest repository encryption passphrase. |
+| `RELAY_FROM`, `RELAY_REVIEWER`, `RELAY_SUPPORT` | Sender, initial reviewer and support email addresses. |
+| `RELAY_HOLIDAYS` | Service holiday calendar; hosted Compose requires a nonempty value. |
+| `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD` | SMTP service credentials; STARTTLS and server identity checks are enabled. |
+
+`SMTP_PORT` defaults to 587. `RELAY_INVITES` is optional and defaults to empty in the hosted stack; the reviewer can still register and issue invitations.
+
+The backup service takes daily full backups, archives PostgreSQL WAL, retains full backups for 30 days and performs an isolated restore rehearsal monthly. Backups reside in the local `backups` named volume; an off-host copy is a separate operational responsibility. Preserve the content and backup keys with recoverable copies of the data.
+
+Scheduled API cleanup expires verification codes, sessions and invitations, removes authentication audit records after 90 days and other audit records and closed support cases after 180 days. Closed group archives expire after 30 days. Account deletion has a 30-day restoration window; final removal replaces the identity with a deleted-user tombstone in retained conversation history, allowing the original username to be reused without inheriting that history.

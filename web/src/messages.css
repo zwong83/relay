@@ -1,0 +1,259 @@
+.message-actions {
+  position: relative;
+  flex: none;
+  align-self: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.message-actions summary {
+  display: flex;
+  padding: 5px;
+  border-radius: 9px;
+  cursor: pointer;
+  color: var(--dim);
+}
+.message-actions summary::-webkit-details-marker {
+  display: none;
+}
+.message-actions summary:hover,
+.message-actions[open] summary {
+  background: var(--wash);
+  color: var(--ink);
+}
+.message-actions summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.message-options {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  z-index: 15;
+  min-width: 205px;
+}
+.theirs .message-options {
+  right: auto;
+  left: 0;
+}
+.message-options button {
+  white-space: nowrap;
+}
+.message-options svg {
+  width: 16px;
+  height: 16px;
+}
+.history article.selected {
+  background: var(--wash);
+  border-radius: 14px;
+  outline: 1px solid var(--accent);
+}
+.message-select {
+  align-self: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.message-quote {
+  margin: 0 0 5px;
+  padding: 7px 10px;
+  border-left: 3px solid var(--accent);
+  background: var(--wash);
+  border-radius: 6px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.message-quote small {
+  display: block;
+  white-space: pre-wrap;
+  max-height: 4.5em;
+  overflow: hidden;
+}
+.message-meta,
+.message-recalled {
+  color: var(--dim);
+  font-size: 11px;
+  padding: 3px 5px;
+}
+.message-recalled {
+  font-size: 13px;
+  font-style: italic;
+}
+.message-meta svg {
+  width: 12px;
+  height: 12px;
+  vertical-align: middle;
+}
+.shared-file {
+  border: 1px solid var(--edge);
+  background: var(--raised);
+  border-radius: 12px;
+  padding: 7px;
+  margin-top: 5px;
+  max-width: 100%;
+  min-width: 0;
+}
+.shared-file img {
+  display: block;
+  max-width: 100%;
+  max-height: 260px;
+  border-radius: 8px;
+  object-fit: contain;
+}
+.shared-file button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  max-width: 100%;
+  padding: 7px;
+  text-align: left;
+}
+.shared-file button span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.shared-file small {
+  display: block;
+  color: var(--dim);
+}
+.compose-context,
+.selection-bar,
+.pinned-messages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--wash);
+  border-radius: 12px;
+  margin-bottom: 7px;
+}
+.compose-context > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.compose-context small {
+  display: block;
+  color: var(--dim);
+}
+.selection-bar {
+  margin: 8px 0;
+}
+.selection-bar button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.pinned-messages {
+  margin: 5px 12px;
+  max-height: 150px;
+  overflow: auto;
+  flex: none;
+  font-size: 12px;
+}
+.pinned-messages > summary {
+  cursor: pointer;
+  padding: 5px;
+}
+.pinned-messages > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pinned-messages button {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.attachment-picker {
+  position: relative;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.attachment-picker > summary {
+  display: flex;
+  padding: 8px;
+  cursor: pointer;
+}
+.attachment-picker .message-options {
+  top: auto;
+  bottom: 100%;
+  right: auto;
+  left: 0;
+}
+.staged-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 140px;
+  overflow: auto;
+  margin: 5px 0;
+}
+.staged-files > div {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  max-width: 100%;
+}
+.staged-files span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+  font-size: 12px;
+}
+.staged-files small {
+  color: var(--dim);
+}
+.forward-targets {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.forward-targets label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.forward-targets label:first-child {
+  flex-direction: column;
+  align-items: stretch;
+}
+.forward-targets input[type='checkbox'] {
+  width: auto;
+}
+@media (max-width: 600px) {
+  .history .message-content {
+    max-width: calc(100% - 83px);
+  }
+  .message-select ~ .message-content {
+    max-width: calc(100% - 110px);
+  }
+  .history article {
+    gap: 5px;
+  }
+  .history article.follow {
+    margin-inline: 0;
+  }
+  .message-options {
+    position: fixed;
+    inset: auto 12px 105px auto;
+    max-height: 60dvh;
+    overflow: auto;
+  }
+  .theirs .message-options {
+    left: 12px;
+    right: auto;
+  }
+  .selection-bar {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .selection-bar button {
+    padding: 5px;
+  }
+}

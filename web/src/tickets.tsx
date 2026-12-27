@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, SquareCheckBig, X } from 'lucide-react'
+import { GroupCard, groupKey } from './group-access'
 
 const config = (import.meta as ImportMeta & { env: Record<string, string> }).env
 const origin = config.VITE_DEVFLOW_ORIGIN || 'https://localhost:5174'
@@ -29,11 +30,14 @@ export function ticket(text: string) {
 }
 
 export function previewText(text: string) {
+  if (groupKey(text)) return 'Group invitation'
   const item = ticket(text)
   return item ? item.key + ' · ' + (item.title || 'DevFlow issue') : text
 }
 
 export function MessageBody({ body }: { body: string }) {
+  const key = groupKey(body)
+  if (key) return <GroupCard key={key} token={key} />
   const item = ticket(body)
   if (!item) return <div className="body">{body}</div>
   return (

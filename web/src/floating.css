@@ -193,26 +193,7 @@
   z-index: 2;
 }
 .create-options > div {
-  background: var(--raised);
-  padding: 6px;
-  border: 1px solid var(--edge);
-  box-shadow: 0 8px 28px var(--shade);
-  border-radius: 16px;
   width: 178px;
-}
-.floating .create-options button {
-  width: 100%;
-  min-height: 44px;
-  background: transparent;
-  color: var(--ink);
-  border: 0;
-  box-shadow: none;
-}
-.floating .create-options button svg {
-  color: var(--accent);
-}
-.floating .create-options button:is(:hover, :focus-visible) {
-  background: var(--wash);
 }
 .expanded .create-options {
   left: 50%;
@@ -394,10 +375,8 @@
   flex: none;
 }
 .floating .body {
-  font-size: 15px;
   padding: 13px 18px;
   border-radius: 17px 17px 17px 5px;
-  line-height: 1.5;
   box-shadow: 0 5px 12px var(--shade);
 }
 .floating .mine .body {
@@ -490,11 +469,6 @@ dialog.drawer::backdrop {
   border: 0;
   overflow-wrap: anywhere;
 }
-.account-menu section > button {
-  width: 100%;
-  min-height: 42px;
-}
-.account-menu section > button svg,
 .drawer section > button svg {
   color: var(--accent);
 }
@@ -507,19 +481,6 @@ dialog.drawer::backdrop {
 }
 .drawer .row button {
   font-size: 12px;
-}
-.drawer .member-row {
-  display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) auto;
-  gap: 8px 12px;
-}
-.drawer .member-row > span:nth-child(2) {
-  grid-column: 2 / -1;
-  overflow-wrap: anywhere;
-}
-.drawer .member-row > button:first-of-type {
-  grid-column: 2;
-  justify-self: start;
 }
 .drawer section > button {
   width: 100%;
@@ -799,7 +760,6 @@ dialog.drawer::backdrop {
     height: 28px;
   }
   .floating .body {
-    font-size: 14px;
     padding: 10px 12px;
   }
   .floating .ticket {

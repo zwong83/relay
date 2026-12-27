@@ -1,0 +1,132 @@
+.dropdown {
+  position: relative;
+  min-width: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+.dropdown > label {
+  margin-bottom: 9px;
+}
+.dropdown [role='combobox'],
+.dropdown [role='option'] {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 10px;
+  padding: 11px 12px;
+  text-align: left;
+  color: var(--ink);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.dropdown [role='combobox'] {
+  border: 1px solid var(--edge);
+  background: var(--canvas);
+  border-radius: 12px;
+}
+.dropdown [role='combobox']:is(:hover, :focus-visible, [aria-expanded='true']) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--wash);
+}
+.dropdown [aria-expanded='true'] > svg:last-child {
+  transform: rotate(180deg);
+}
+.dropdown svg {
+  color: var(--accent);
+}
+.dropdown span {
+  flex: 1;
+  min-width: 0;
+}
+.dropdown strong {
+  font-weight: 620;
+}
+.dropdown span small {
+  margin-top: 2px;
+  white-space: normal;
+  font-size: 12px;
+}
+.dropdown [role='listbox'] {
+  position: absolute;
+  z-index: 2;
+  inset: calc(100% + 6px) 0 auto;
+  max-height: min(302px, 42dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--accent) transparent;
+  scroll-padding-block: 5px;
+  scroll-margin-block: 10px;
+}
+.dropdown [role='listbox'],
+.create-options > div,
+.message-options,
+dialog.account-menu {
+  padding: 5px;
+  border: 1px solid var(--edge);
+  border-radius: 15px;
+  background: var(--panel);
+  box-shadow: 0 8px 24px var(--shade);
+}
+.dropdown [role='option'] {
+  padding-inline: 7px;
+}
+.dropdown [role='option'][aria-selected='true'] {
+  background: var(--wash);
+}
+.dropdown [role='option'][aria-selected='true'] strong {
+  color: var(--accent);
+}
+.dropdown [role='option']:hover,
+.dropdown [role='combobox']:focus-visible ~ [role='listbox'] .active {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+:is(.message-options, .create-options, .account-menu section) button {
+  width: 100%;
+  border-radius: 10px;
+  gap: 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--ink);
+  min-height: 42px;
+}
+:is(.message-options, .create-options, .account-menu section) button svg,
+.disclosure > summary svg {
+  color: var(--accent);
+}
+:is(.message-options, .create-options, .account-menu section)
+  button:is(:hover, :focus-visible):enabled {
+  background: var(--wash);
+  color: var(--accent);
+}
+.disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  list-style: none;
+}
+.disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+.disclosure > summary svg:last-child {
+  margin-left: auto;
+}
+.disclosure[open] > summary svg:last-child {
+  transform: rotate(180deg);
+}
+.disclosure:is([open], :hover) > summary {
+  color: var(--accent);
+}
+details.disclosure {
+  background: var(--panel);
+  border-radius: 12px;
+  border: 1px solid var(--edge);
+}
+details.disclosure[open] {
+  border-color: var(--accent);
+}

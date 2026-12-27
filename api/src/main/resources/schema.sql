@@ -39,10 +39,19 @@ create table if not exists rooms (
   id varchar(40) primary key, title text not null, description text not null,
   owner_id varchar(30) references accounts, successor text, closed bigint not null default 0
 );
+alter table rooms add column if not exists visibility varchar(7) not null default 'private';
+alter table rooms add column if not exists avatar text not null default '';
+alter table rooms add column if not exists share_key varchar(64);
+create unique index if not exists room_share_keys on rooms(share_key);
+create table if not exists join_requests (
+  room varchar(40) references rooms on delete cascade, applicant varchar(30) references accounts,
+  requested_at bigint not null, primary key(room,applicant)
+);
 create table if not exists participants (
   room varchar(40) references rooms on delete cascade, member_id varchar(30) references accounts,
   since_id bigint not null, ended bigint, period_id bigint generated always as identity primary key
 );
+alter table participants add column if not exists is_admin boolean not null default false;
 create index if not exists room_members on participants(room,ended);
 create index if not exists active_rooms on participants(member_id,ended);
 create table if not exists invitations (
@@ -57,6 +66,20 @@ create table if not exists posts (
 create index if not exists channel_history on posts(channel,id);
 create index if not exists sender_history on posts(author,sent_at);
 create index if not exists timing_history on posts(sent_at);
+alter table posts add column if not exists edited_at bigint not null default 0;
+alter table posts add column if not exists recalled boolean not null default false;
+alter table posts add column if not exists reply_id bigint;
+alter table posts add column if not exists forwarded boolean not null default false;
+create table if not exists message_marks (
+  reader varchar(30) references accounts, post_id bigint references posts on delete cascade,
+  hidden boolean not null default false, pinned boolean not null default false,
+  primary key(reader,post_id)
+);
+create table if not exists attachments (
+  id varchar(36) primary key, post_id bigint not null references posts on delete cascade,
+  name text not null, media_type text not null, size_bytes bigint not null, content text not null
+);
+create index if not exists post_attachments on attachments(post_id);
 create table if not exists positions (
   reader varchar(30) references accounts, channel varchar(80), seen bigint not null,
   primary key(reader,channel)

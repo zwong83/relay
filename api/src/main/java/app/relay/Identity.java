@@ -8,6 +8,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
+import java.util.regex.Pattern;
 import javax.imageio.ImageIO;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
@@ -19,6 +20,7 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api")
 @Transactional
 class Identity {
+  private static final Pattern SYMBOL = Pattern.compile("[\\p{P}\\p{S}]");
   final Store s;
   final Mailbox mail;
   final Pbkdf2PasswordEncoder encoder = Pbkdf2PasswordEncoder.defaultsForSpringSecurity_v5_8();
@@ -54,10 +56,19 @@ class Identity {
   }
 
   String password(Map<String, String> input) {
-    String raw = input.getOrDefault("password", "");
+    String raw = Objects.requireNonNullElse(input.get("password"), "");
     int length = raw.codePointCount(0, raw.length());
+    check(length >= 8 && length <= 128, "Use 8–128 characters.");
     check(
-        length >= 15 && length <= 128 && !raw.isBlank(), "Use a passphrase of 15–128 characters.");
+        raw.codePoints().anyMatch(c -> Character.getType(c) == Character.LOWERCASE_LETTER),
+        "Include at least one lowercase letter.");
+    check(
+        raw.codePoints().anyMatch(c -> Character.getType(c) == Character.UPPERCASE_LETTER),
+        "Include at least one uppercase letter.");
+    check(raw.codePoints().anyMatch(Character::isDigit), "Include at least one number.");
+    check(
+        SYMBOL.matcher(raw).find(),
+        "Include at least one symbol, such as !, @ or #. Spaces do not count as symbols.");
     check(raw.equals(input.get("confirm")), "Passwords do not match.");
     check(
         !compromised.contains(raw.toLowerCase(Locale.ROOT))
@@ -277,6 +288,11 @@ class Identity {
   @PostMapping("/account/picture")
   void picture(@RequestParam MultipartFile file) throws IOException {
     var me = s.me();
+    s.update("update accounts set avatar=? where handle=?", thumbnail(file), me);
+  }
+
+  static String thumbnail(MultipartFile file) throws IOException {
+    check(file.getSize() <= 1024 * 1024, "Choose an image smaller than 1 MB.");
     try (var stream = ImageIO.createImageInputStream(file.getInputStream())) {
       var formats = ImageIO.getImageReaders(stream);
       check(formats.hasNext(), "Choose a PNG or JPEG image.");
@@ -291,14 +307,13 @@ class Identity {
         var image = reader.read(0);
         var thumb = new BufferedImage(96, 96, BufferedImage.TYPE_INT_RGB);
         var g = thumb.createGraphics();
-        g.drawImage(image, 0, 0, 96, 96, null);
+        int side = Math.min(image.getWidth(), image.getHeight());
+        int x = (image.getWidth() - side) / 2, y = (image.getHeight() - side) / 2;
+        g.drawImage(image, 0, 0, 96, 96, x, y, x + side, y + side, null);
         g.dispose();
         var bytes = new ByteArrayOutputStream();
         ImageIO.write(thumb, "jpg", bytes);
-        s.update(
-            "update accounts set avatar=? where handle=?",
-            "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(bytes.toByteArray()),
-            me);
+        return "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(bytes.toByteArray());
       } finally {
         reader.dispose();
       }

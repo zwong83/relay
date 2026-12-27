@@ -20,7 +20,14 @@ export type Message = {
   requestId: string
   body: string
   time: number
+  editedAt?: number
+  recalled?: boolean
+  pinned?: boolean
+  forwarded?: boolean
+  reply?: { id: number; name: string; body: string; recalled: boolean }
+  attachments?: Attachment[]
 }
+export type Attachment = { id: string; name: string; type: string; size: number }
 export type Thread = {
   peer: string
   title: string
@@ -28,7 +35,9 @@ export type Thread = {
   avatar?: string
   unread: number
   pinnedAt?: number
-  members?: Profile[]
+  members?: (Profile & { is_admin?: boolean })[]
+  visibility?: 'private' | 'public'
+  requests?: (Profile & { requested_at: number })[]
   owner_id?: string
   successor?: string
   pending?: string[]
@@ -37,6 +46,7 @@ export type Thread = {
   state: 'none' | 'sent' | 'received' | 'connected' | 'blocked' | 'cooldown' | 'archived'
   seen: number
   messages: Message[]
+  pinnedMessages?: Message[]
 }
 export type Inbox = {
   topic: string
@@ -45,7 +55,7 @@ export type Inbox = {
   invites: Invite[]
   restricted?: boolean
 }
-export type Send = { requestId: string; body: string }
+export type Send = { requestId: string; body: string; replyId?: number; files?: boolean }
 export const unread = (thread: Thread) => thread.unread
 
 export class Rejected extends Error {}
@@ -53,6 +63,7 @@ export class Rejected extends Error {}
 export function cleanDrafts() {
   for (const key of Object.keys(sessionStorage))
     if (key.startsWith('relay.')) sessionStorage.removeItem(key)
+  indexedDB.deleteDatabase('relay-attachments')
 }
 export async function call<T = void>(path: string, data?: object): Promise<T> {
   const upload = data instanceof FormData
@@ -75,7 +86,8 @@ export async function call<T = void>(path: string, data?: object): Promise<T> {
       error = JSON.parse(text).error || error
     } catch {}
     if (res.status === 429) error = 'Too many attempts. Wait a minute.'
-    if (res.status === 413) error = 'Choose an image smaller than 1 MB.'
+    if (res.status === 413)
+      error = 'Upload limit exceeded. Each file can be up to 10 MB; total up to 25 MB.'
     if (res.status < 500) throw new Rejected(error)
     throw new Error(error)
   }

@@ -1,6 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ChangeEventHandler, type ReactNode } from 'react'
 import {
   ArrowRight,
+  Circle,
+  CircleCheck,
+  CircleX,
+  Eye,
+  EyeOff,
   Mail,
   ShieldCheck,
   Monitor,
@@ -78,22 +83,161 @@ export function Field({
           name={name}
           type={type}
           defaultValue={value}
-          autoComplete={
-            type === 'password' ? (name === 'current' ? 'current-password' : 'new-password') : 'off'
-          }
+          autoComplete="off"
           required={!optional}
         />
       )}
     </label>
   )
 }
-export const current = <Field name="current" type="password" label="Current password" />
-export const passwords = (
-  <>
-    <Field name="password" type="password" label="Password · 15–128 characters" />
-    <Field name="confirm" type="password" label="Confirm password" />
-  </>
+function PasswordField({
+  label,
+  name,
+  autoComplete,
+  describedBy,
+  invalid,
+  onChange,
+}: {
+  label: string
+  name: 'password' | 'confirm' | 'current'
+  autoComplete: 'current-password' | 'new-password'
+  describedBy?: string
+  invalid?: boolean
+  onChange?: ChangeEventHandler<HTMLInputElement>
+}) {
+  const id = useId()
+  const [visible, setVisible] = useState(false)
+  const action =
+    (visible ? 'Hide ' : 'Show ') +
+    (name === 'confirm' ? 'password confirmation' : label.toLowerCase())
+  return (
+    <div className="password-field">
+      <label htmlFor={id}>{label}</label>
+      <div className="password-control">
+        <input
+          id={id}
+          name={name}
+          type={visible ? 'text' : 'password'}
+          autoComplete={autoComplete}
+          autoCapitalize="none"
+          spellCheck={false}
+          required
+          aria-describedby={describedBy}
+          aria-invalid={invalid}
+          onChange={onChange}
+        />
+        <button
+          type="button"
+          aria-label={action}
+          title={action}
+          aria-controls={id}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => setVisible((shown) => !shown)}
+        >
+          {visible ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+export const current = (
+  <PasswordField name="current" label="Current password" autoComplete="current-password" />
 )
+
+function passwordChecks(value: string) {
+  const length = Array.from(value).length
+  const rules = [
+    { label: 'At least 8 characters', met: length >= 8 },
+    { label: 'At least one lowercase letter', met: /\p{Ll}/u.test(value) },
+    { label: 'At least one uppercase letter', met: /\p{Lu}/u.test(value) },
+    { label: 'At least one number', met: /\p{Nd}/u.test(value) },
+    { label: 'At least one symbol (such as !, @ or #)', met: /[\p{P}\p{S}]/u.test(value) },
+  ]
+  return { rules, tooLong: length > 128 }
+}
+
+function NewPasswordFields() {
+  const id = useId()
+  const matchId = useId()
+  const [matches, setMatches] = useState<boolean>()
+  const [{ rules, tooLong }, setChecks] = useState(() => passwordChecks(''))
+
+  function checkMatch(input: HTMLInputElement) {
+    const fields = input.form!.elements
+    const password = fields.namedItem('password') as HTMLInputElement
+    const confirm = fields.namedItem('confirm') as HTMLInputElement
+    const match = confirm.value ? password.value === confirm.value : undefined
+    confirm.setCustomValidity(match === false ? 'Passwords do not match.' : '')
+    setMatches(match)
+  }
+
+  return (
+    <>
+      <div className="new-password">
+        <PasswordField
+          label="Password"
+          name="password"
+          autoComplete="new-password"
+          describedBy={id}
+          onChange={({ currentTarget }) => {
+            const checks = passwordChecks(currentTarget.value)
+            const missing = checks.rules.find((rule) => !rule.met)
+            currentTarget.setCustomValidity(
+              checks.tooLong ? 'Maximum 128 characters.' : (missing?.label ?? ''),
+            )
+            setChecks(checks)
+            checkMatch(currentTarget)
+          }}
+        />
+        <div className="password-checks" id={id} aria-live="polite">
+          <ul>
+            {rules.map(({ label, met }) => (
+              <li key={label} className={met ? 'met' : undefined}>
+                {met ? <CircleCheck aria-hidden="true" /> : <Circle aria-hidden="true" />}
+                <span>{label}</span>
+                <strong>{met ? 'Met' : 'Not met'}</strong>
+              </li>
+            ))}
+          </ul>
+          <p className={tooLong ? 'over-limit' : undefined}>
+            Maximum 128 characters. Spaces do not count as symbols.
+          </p>
+        </div>
+      </div>
+      <div>
+        <PasswordField
+          name="confirm"
+          label="Confirm password"
+          autoComplete="new-password"
+          describedBy={matchId}
+          invalid={matches === false}
+          onChange={({ currentTarget }) => checkMatch(currentTarget)}
+        />
+        <div
+          id={matchId}
+          className="password-match"
+          data-match={matches}
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          {matches === true && (
+            <>
+              <CircleCheck aria-hidden="true" />
+              Passwords match
+            </>
+          )}
+          {matches === false && (
+            <>
+              <CircleX aria-hidden="true" />
+              Passwords do not match
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  )
+}
 export function Verification({ purpose }: { purpose: string }) {
   const [status, show] = useState(''),
     [busy, setBusy] = useState(false)
@@ -246,7 +390,7 @@ export function Access({ info, refresh }: { info: Info; refresh: () => void }) {
             </span>
             <span>
               <UsersRound />
-              Private groups
+              Public &amp; private groups
             </span>
           </div>
         </div>
@@ -294,7 +438,7 @@ export function Access({ info, refresh }: { info: Info; refresh: () => void }) {
           {login ? (
             <>
               <Field name="login" label="Username or email" />
-              <Field name="password" label="Password" type="password" />
+              <PasswordField name="password" label="Password" autoComplete="current-password" />
             </>
           ) : (
             <>
@@ -309,7 +453,7 @@ export function Access({ info, refresh }: { info: Info; refresh: () => void }) {
                   </label>
                 </>
               )}
-              {page !== 'Restore' && passwords}
+              {page !== 'Restore' && <NewPasswordFields />}
             </>
           )}
           {devices.length > 0 && (
@@ -467,7 +611,7 @@ export function Settings({
             }}
           >
             {current}
-            {passwords}
+            <NewPasswordFields />
           </Action>
           <Action
             label="Change email"

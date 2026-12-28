@@ -56,6 +56,8 @@ Select **Insert emoji** in the composer to add emoji at the cursor. To make a co
 
 Use the **+** beside a custom reaction under a message to save it to **Custom** without changing the reaction count. The same button appears beside received badges and in **Who reacted**. A checkmark shows which badges you've saved. Relay keeps the original text and color and saves each combination only once.
 
+Open **Custom** in either emoji picker. Hover over a badge in the grid or focus it with the keyboard to reveal the trash icon. On touchscreens the icon is always visible. Select it to remove the badge from your library, or select **Undo** to restore the last removal. Sent messages, reactions and other people's libraries stay unchanged.
+
 In a direct or group chat, select **Add reaction** beside a message to choose an emoji or badge. You can also click an existing reaction to add yours, including a badge someone else created. Each count represents distinct people. Select **Who reacted** to see their names and usernames. Click the same reaction again to remove only yours. The reaction disappears when its count reaches zero.
 
 ## Group access

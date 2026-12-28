@@ -100,18 +100,11 @@
   line-height: 1;
 }
 .emoji-scroll > p {
-  margin: 14px 4px 8px;
+  margin: 10px 4px 6px;
+  font-size: 12px;
+  line-height: 1.4;
 }
-.emoji-library {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.emoji-library button {
-  padding: 5px;
-  max-width: 100%;
-}
-.emoji-library .emoji-new {
+.emoji-new {
   color: var(--accent);
   background: var(--wash);
   font-weight: 600;
@@ -119,6 +112,95 @@
   gap: 5px;
   width: 100%;
   justify-content: center;
+}
+.emoji-library {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.emoji-tile {
+  position: relative;
+  display: grid;
+  min-width: 0;
+}
+.emoji-pick {
+  justify-content: center;
+  min-height: 56px;
+  padding: 20px 8px 10px;
+  background: var(--raised);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  text-align: center;
+}
+.emoji-tile:is(:hover, :focus-within) .emoji-pick {
+  border-color: var(--accent);
+}
+.emoji-tile .emoji-remove {
+  position: absolute;
+  top: -6px;
+  right: -5px;
+  width: 26px;
+  height: 26px;
+  min-height: 0;
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--edge);
+  background: var(--panel);
+  color: var(--danger);
+  box-shadow: 0 2px 5px var(--shade);
+  opacity: 0;
+  pointer-events: none;
+}
+.emoji-remove svg {
+  width: 14px;
+  height: 14px;
+}
+.emoji-tile:is(:hover, :focus-within) .emoji-remove {
+  opacity: 1;
+  pointer-events: auto;
+}
+.emoji-tile .emoji-remove:is(:hover, :focus-visible) {
+  color: var(--panel);
+  background: var(--danger);
+}
+@media (hover: none), (any-pointer: coarse) {
+  .emoji-tile .emoji-remove {
+    opacity: 1;
+    pointer-events: auto;
+    width: 32px;
+    height: 32px;
+    box-shadow: none;
+  }
+  .emoji-pick {
+    padding-block: 26px 8px;
+  }
+}
+.emoji-scroll > [role='alert'] {
+  color: var(--danger);
+}
+.emoji-undo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 2px 10px;
+  margin-top: 8px;
+  border-radius: 10px;
+  background: var(--wash);
+}
+.emoji-undo > span {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 2;
+}
+.emoji-undo button {
+  flex: none;
+  font-weight: 600;
+  color: var(--accent);
+  gap: 5px;
+  padding: 8px 10px;
 }
 .emoji-editor {
   display: flex;

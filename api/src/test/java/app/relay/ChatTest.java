@@ -333,6 +333,33 @@ class ChatTest {
   }
 
   @Test
+  void removeCustomEmojiOnlyFromMyLibrary() throws Exception {
+    connect();
+    var badge = Map.of("emoji", "Bravo", "color", "#ff4455");
+    var otherColor = Map.of("emoji", "Bravo", "color", "#44ff55");
+    var otherText = Map.of("emoji", "Nice", "color", "#ff4455");
+    for (var item : List.of(badge, otherColor, otherText)) postAs(A, "emoji", item);
+    postAs(B, "emoji", badge);
+    var input = new HashMap<String, Object>(message("Bravo"));
+    input.put("emojiColor", "#ff4455");
+    long id = postAs(A, "threads/ben/messages", input).asLong();
+    postAs(A, "threads/ben/messages/" + id + "/reactions", badge);
+
+    api(A, "emoji/remove", Map.of("emoji", "Bravo"), 409);
+    postAs(A, "emoji/remove", Map.of("emoji", "Bravo", "color", "#FF4455"));
+    postAs(A, "emoji/remove", badge);
+    assertEquals(json.valueToTree(List.of(otherText, otherColor)), api(A, "emoji", null, 200));
+    assertEquals(json.valueToTree(List.of(badge)), api(B, "emoji", null, 200));
+    var post = api(B, "inbox", null, 200).at("/threads/0/messages/0");
+    assertEquals("Bravo", post.at("/body").asText());
+    assertEquals("#ff4455", post.at("/emojiColor").asText());
+    assertEquals("Bravo", post.at("/reactions/0/emoji").asText());
+    assertEquals(A, post.at("/reactions/0/users/0/handle").asText());
+    postAs(A, "emoji", badge);
+    assertEquals(3, api(A, "emoji", null, 200).size());
+  }
+
+  @Test
   void customReactionsUseBothWordAndColorAndCanBeSharedByOthers() throws Exception {
     connect();
     long id = postAs(A, "threads/ben/messages", message("Hello")).asLong();

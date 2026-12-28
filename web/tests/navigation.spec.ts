@@ -97,6 +97,76 @@ async function groupChat(page: Page) {
   return { team, avatar, refresh, inbox }
 }
 
+test('Contact details keep the profile legible and actions separate on narrow screens', async ({
+  page,
+}) => {
+  const { inbox } = await conversations(page)
+  const contact = inbox.threads[0]
+  Object.assign(contact, { status: 'On a break', description: 'Coffee and long walks.' })
+  await page.route('**/api/calendar**', (route) => route.fulfill({ json: [] }))
+  await page.route('**/api/threads/maya/pin', async (route) => {
+    Object.assign(contact, { pinnedAt: route.request().postDataJSON().pinned ? Date.now() : 0 })
+    await route.fulfill({ body: '' })
+  })
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await page.getByTitle('Conversation details').click()
+  const panel = page.getByRole('dialog', { name: 'Conversation details' })
+  const profile = panel.getByRole('heading', { name: 'Maya Chen' })
+  await expect(panel).toContainText('On a break')
+  await expect(panel).toContainText('Coffee and long walks.')
+  for (const width of [1280, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 680 })
+    await expect(profile).toBeVisible()
+    expect(
+      await profile.evaluate(
+        (el) => el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1,
+      ),
+    ).toBe(true)
+    expect(await panel.locator('section').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    )
+  }
+  const pin = panel.getByRole('switch', { name: 'Pin conversation' })
+  await pin.click()
+  await expect(pin).toBeChecked()
+  await expect(panel.getByRole('button', { name: 'Remove contact' })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Block contact' })).toBeVisible()
+  const availability = page.waitForRequest('**/api/calendar/availability?peer=maya&**')
+  await panel.getByRole('button', { name: /View availability/ }).click()
+  await availability
+  await expect(page.getByRole('dialog', { name: 'Calendar', exact: true })).toBeVisible()
+})
+
+test('Group details expand the member grid and share mute state with the chat header', async ({
+  page,
+}) => {
+  const { team, avatar } = await groupChat(page)
+  for (let i = 0; i < 12; i++)
+    team.members.push({ handle: 'friend' + i, display_name: 'Friend ' + i })
+  await page.route('**/api/threads/g-team/mute', async (route) => {
+    team.muted = route.request().postDataJSON().muted
+    await route.fulfill({ body: '' })
+  })
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await avatar.click()
+  await page.setViewportSize({ width: 320, height: 680 })
+  await page.getByTitle('Conversation details').click()
+  const panel = page.getByRole('dialog', { name: 'Conversation details' })
+  await expect(panel.getByRole('button', { name: 'Edit group' })).toHaveCount(0)
+  await panel.getByRole('button', { name: 'View all 15 members' }).click()
+  await expect(panel.locator('.member-grid button')).toHaveCount(15)
+  const member = panel.getByRole('button', { name: 'Friend 11' })
+  await member.click()
+  await expect(member).toHaveAttribute('aria-pressed', 'true')
+  await expect(panel.locator('.group-member-info')).toContainText('@friend11')
+  const mute = panel.getByRole('switch', { name: 'Mute group' })
+  await expect(mute).toBeChecked()
+  await mute.click()
+  await expect(mute).not.toBeChecked()
+  await panel.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page.getByTitle('Mute group')).toBeVisible()
+})
+
 test('Muted group hides ordinary previews despite an earlier unread mention', async ({ page }) => {
   const { team, avatar, refresh } = await groupChat(page)
   await avatar.hover()

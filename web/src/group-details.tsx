@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowLeft,
   Camera,
   Check,
+  CircleHelp,
   ChevronDown,
   Copy,
   Crown,
@@ -34,6 +35,7 @@ type Props = {
   refresh: () => Promise<void>
   close: () => void
   succession: () => void
+  options: ReactNode
 }
 
 function MemberGrid({
@@ -41,11 +43,13 @@ function MemberGrid({
   owner,
   portraits,
   select,
+  selected,
 }: {
   members: Member[]
   owner?: string
   portraits: Props['portraits']
   select: (handle: string) => void
+  selected: string
 }) {
   const grid = useRef<HTMLDivElement>(null)
   const [expanded, expand] = useState(false)
@@ -68,6 +72,7 @@ function MemberGrid({
         {sorted.slice(0, expanded ? undefined : limit).map((person) => (
           <button
             key={person.handle}
+            aria-pressed={selected === person.handle}
             onClick={() => select(person.handle)}
             title={person.display_name + ' · @' + person.handle}
           >
@@ -223,6 +228,7 @@ export function GroupDetails({
   refresh,
   close,
   succession,
+  options,
 }: Props) {
   const [view, setView] = useState<'main' | 'edit' | 'share' | 'invite'>('main')
   const [selected, select] = useState('')
@@ -320,8 +326,8 @@ export function GroupDetails({
     )
   return (
     <div className="group-details">
-      <div className="group-profile">
-        <div className="group-photo">
+      <div className="group-profile detail-profile">
+        <div className="group-photo detail-portrait">
           <Avatar name={group.title} image={group.avatar} group />
           {editable && (
             <>
@@ -354,10 +360,10 @@ export function GroupDetails({
           {group.visibility === 'public' ? <Globe /> : <LockKeyhole />}
           {visibilityLabel(group)}
         </small>
-        <p>{group.description || 'No description yet'}</p>
+        {group.description && <p>{group.description}</p>}
       </div>
       {!group.closed ? (
-        <div className="group-buttons">
+        <div className="group-buttons detail-quick">
           {editable && (
             <button className="group-soft" onClick={() => open('edit')}>
               <Pencil />
@@ -421,75 +427,83 @@ export function GroupDetails({
           ))}
         </div>
       )}
-      <div className="group-heading">
-        <UsersRound />
-        <h3>Members</h3>
-        <small>{members.length}/100</small>
-        {editable && (
-          <button
-            className="primary"
-            aria-label="Invite contacts"
-            disabled={members.length >= 100}
-            onClick={() => open('invite')}
-          >
-            <Plus />
-            Invite
-          </button>
-        )}
-      </div>
-      <MemberGrid
-        members={members}
-        owner={group.owner_id}
-        portraits={portraits}
-        select={(handle) => select(selected === handle ? '' : handle)}
-      />
-      {person && (
-        <div className="group-member-info" ref={memberInfo}>
-          <strong>
-            {person.display_name}
-            <UserStatus status={person.status} />
-          </strong>{' '}
-          · @{person.handle}
-          <small>
-            {person.handle === group.owner_id ? 'Owner' : person.is_admin ? 'Admin' : 'Member'}
-          </small>
-          {editable && person.handle !== me && (
-            <>
-              <button
-                disabled={busy || (!person.is_admin && admins >= 3)}
-                onClick={() => act(person.is_admin ? 'demote' : 'promote', person.handle)}
-              >
-                <ShieldCheck />
-                {person.is_admin ? 'Remove admin role' : 'Make admin'} ({admins}/3)
-              </button>
-              <button
-                disabled={busy || group.successor === person.handle}
-                onClick={() => act('offer', person.handle)}
-              >
-                <Crown />
-                {group.successor === person.handle ? 'Ownership offered' : 'Offer ownership'}
-              </button>
-              <button
-                className="group-danger"
-                disabled={busy}
-                onClick={() => {
-                  if (confirm('Remove this member and end their access?'))
-                    void act('remove', person.handle)
-                }}
-              >
-                <UserMinus />
-                Remove
-              </button>
-            </>
+      <div className="detail-members">
+        <div className="group-heading">
+          <UsersRound />
+          <h3>Members</h3>
+          <small>{members.length}/100</small>
+          {editable && (
+            <button
+              className="primary"
+              aria-label="Invite contacts"
+              disabled={members.length >= 100}
+              onClick={() => open('invite')}
+            >
+              <Plus />
+              Invite
+            </button>
           )}
         </div>
-      )}
-      {editable && members.length > 1 && !person && (
-        <p className="group-hint">Select a member to manage roles · {admins}/3 admins</p>
-      )}
+        <MemberGrid
+          members={members}
+          owner={group.owner_id}
+          portraits={portraits}
+          selected={selected}
+          select={(handle) => select(selected === handle ? '' : handle)}
+        />
+        {person && (
+          <div className="group-member-info" ref={memberInfo}>
+            <strong>
+              {person.display_name}
+              <UserStatus status={person.status} />
+            </strong>{' '}
+            · @{person.handle}
+            <small>
+              {person.handle === group.owner_id ? 'Owner' : person.is_admin ? 'Admin' : 'Member'}
+            </small>
+            {editable && person.handle !== me && (
+              <>
+                <button
+                  disabled={busy || (!person.is_admin && admins >= 3)}
+                  onClick={() => act(person.is_admin ? 'demote' : 'promote', person.handle)}
+                >
+                  <ShieldCheck />
+                  {person.is_admin ? 'Remove admin role' : 'Make admin'} ({admins}/3)
+                </button>
+                <button
+                  disabled={busy || group.successor === person.handle}
+                  onClick={() => act('offer', person.handle)}
+                >
+                  <Crown />
+                  {group.successor === person.handle ? 'Ownership offered' : 'Offer ownership'}
+                </button>
+                <button
+                  className="group-danger"
+                  disabled={busy}
+                  onClick={() => {
+                    if (confirm('Remove this member and end their access?'))
+                      void act('remove', person.handle)
+                  }}
+                >
+                  <UserMinus />
+                  Remove
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {editable && members.length > 1 && !person && (
+          <p className="group-hint">Select a member to manage roles · {admins}/3 admins</p>
+        )}
+      </div>
+      {options}
       {!group.closed && (
-        <div className="group-footer">
-          {!owner && <button onClick={succession}>Owner unavailable? Request help</button>}
+        <div className="detail-list">
+          {!owner && (
+            <button onClick={succession}>
+              <CircleHelp /> Owner unavailable? Request help
+            </button>
+          )}
           {owner && (
             <button
               className="group-danger"

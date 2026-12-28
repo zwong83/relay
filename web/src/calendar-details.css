@@ -202,3 +202,74 @@ dialog.calendar-details {
     padding-inline: 6px;
   }
 }
+.meeting-message {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: min(310px, 100%);
+  background: var(--raised);
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  padding: 14px;
+  gap: 6px;
+  border-radius: 16px 16px 16px 4px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  box-shadow: var(--button);
+}
+.mine .meeting-message {
+  border-radius: 16px 16px 4px 16px;
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.meeting-message:hover {
+  border-color: var(--accent);
+}
+.meeting-message > span,
+.meeting-inactive,
+.meeting-message small {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 500;
+}
+.meeting-message > span {
+  font-weight: 650;
+  color: var(--accent);
+}
+.meeting-message strong {
+  font-size: 16px;
+  letter-spacing: -0.3px;
+  margin-top: 3px;
+}
+.meeting-message small {
+  align-items: flex-start;
+  line-height: 1.5;
+}
+@media (max-width: 380px) {
+  .meeting-message {
+    padding: 10px;
+  }
+  .meeting-message > span,
+  .meeting-message small {
+    font-size: 11px;
+    gap: 4px;
+  }
+}
+.meeting-message svg,
+.meeting-inactive svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.meeting-message > span:last-child {
+  border-top: 1px solid var(--edge);
+  padding-top: 10px;
+  margin-top: 5px;
+  justify-content: space-between;
+}
+.meeting-inactive {
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+}

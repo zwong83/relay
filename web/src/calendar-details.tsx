@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
-import { BellRing, CalendarDays, Check, MapPin, Video, X } from 'lucide-react'
-import { call, type CalendarAlert, type Self } from './api'
+import { createPortal } from 'react-dom'
+import { BellRing, CalendarDays, Check, ChevronRight, Clock3, MapPin, Video, X } from 'lucide-react'
+import { call, type CalendarAlert, type MeetingCard } from './api'
 import { Avatar } from './brand'
 import { timeLabel, type CalendarEvent, type EventKind } from './calendar-model'
 import './calendar-details.css'
 
 type DetailsProps = {
   event?: CalendarEvent
-  self: Self
+  eventId?: string
+  me: string
   revision: object
   refresh: () => Promise<void>
   close: () => void
-  onChange: () => void
+  onChange?: () => void
 }
 
 const kinds: Record<EventKind, string> = {
@@ -129,14 +131,96 @@ function EventSummary({
   )
 }
 
-export function CalendarDetails({ event, self, revision, refresh, close, onChange }: DetailsProps) {
+export function MeetingMessage({
+  meeting,
+  mine,
+  me,
+  refresh,
+}: {
+  meeting: MeetingCard
+  mine: boolean
+  me: string
+  refresh: () => Promise<void>
+}) {
+  const [open, setOpen] = useState(false)
+  if (meeting.id === null)
+    return (
+      <div className="meeting-inactive">
+        <CalendarDays />
+        {meeting.response === 'cancelled'
+          ? 'Meeting cancelled'
+          : meeting.response === 'rejected'
+            ? 'Invitation rejected'
+            : 'Invitation unavailable'}
+      </div>
+    )
+  const status = {
+    pending: mine ? 'Awaiting response' : 'Review invitation',
+    ignored: 'Ignored · Respond now',
+    accepted: 'Accepted',
+    rejected: 'Rejected',
+  }[meeting.response]
+  return (
+    <>
+      <button className="meeting-message" onClick={() => setOpen(true)} aria-haspopup="dialog">
+        <span>
+          <CalendarDays />
+          Meeting invitation
+        </span>
+        <strong>{meeting.title}</strong>
+        <small>
+          <Clock3 />
+          <span>
+            {day.format(meeting.start) === day.format(meeting.end) ? (
+              <>
+                {day.format(meeting.start)}
+                <br />
+                {timeLabel(meeting.start)} – {timeLabel(meeting.end)}
+              </>
+            ) : (
+              when(meeting.start, meeting.end)
+            )}
+          </span>
+        </small>
+        <small>
+          {meeting.location === 'Online' ? <Video /> : <MapPin />}
+          {meeting.location}
+        </small>
+        <span>
+          {status} <ChevronRight />
+        </span>
+      </button>
+      {open &&
+        createPortal(
+          <CalendarDetails
+            eventId={meeting.id}
+            me={me}
+            revision={meeting}
+            refresh={refresh}
+            close={() => setOpen(false)}
+          />,
+          document.body,
+        )}
+    </>
+  )
+}
+
+export function CalendarDetails({
+  event,
+  eventId,
+  me,
+  revision,
+  refresh,
+  close,
+  onChange,
+}: DetailsProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [invitations, setInvitations] = useState<CalendarEvent[]>()
   const [busy, setBusy] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
-  const label = event ? 'Event details' : 'Meeting invitations'
+  const label = event || eventId ? 'Event details' : 'Meeting invitations'
   useEffect(() => {
     const el = dialog.current!
     el.showModal()
@@ -145,19 +229,25 @@ export function CalendarDetails({ event, self, revision, refresh, close, onChang
   useEffect(() => {
     if (event) return
     let active = true
-    void call<CalendarEvent[]>('calendar/invitations')
+    const request = eventId
+      ? call<CalendarEvent>('calendar/events/' + encodeURIComponent(eventId)).then((item) => [item])
+      : call<CalendarEvent[]>('calendar/invitations')
+    void request
       .then((items) => {
         if (!active) return
         setInvitations(items)
         setLoadError('')
       })
       .catch((err: Error) => {
-        if (active) setLoadError(err.message)
+        if (active) {
+          setLoadError(err.message)
+          if (eventId) setInvitations(undefined)
+        }
       })
     return () => {
       active = false
     }
-  }, [event, revision, retry])
+  }, [event, eventId, revision, retry])
 
   async function act(id: string, action: Action) {
     if (busy) return
@@ -168,8 +258,8 @@ export function CalendarDetails({ event, self, revision, refresh, close, onChang
       if (action === 'cancel') await call(path + '/cancel', {})
       else await call(path + '/respond', { response: action })
       await refresh()
-      onChange()
-      if (event) close()
+      onChange?.()
+      if (event || eventId) close()
       else setRetry((v) => v + 1)
     } catch (err) {
       setError((err as Error).message)
@@ -195,13 +285,15 @@ export function CalendarDetails({ event, self, revision, refresh, close, onChang
           </div>
         )}
         {error && <div role="alert">{error}</div>}
-        {!items && !loadError && <p role="status">Loading invitations…</p>}
+        {!items && !loadError && (
+          <p role="status">{eventId ? 'Loading meeting…' : 'Loading invitations…'}</p>
+        )}
         {items?.length === 0 && <p role="status">No meeting invitations.</p>}
         {items?.map((item) => (
           <EventSummary
             key={item.id}
             event={item}
-            me={self.handle}
+            me={me}
             busy={busy}
             act={(action) => void act(item.id, action)}
           />

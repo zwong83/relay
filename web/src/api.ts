@@ -12,6 +12,16 @@ export type Self = Profile & {
 export type Device = { id: string; label: string; last_used: number; present: boolean }
 export type Invite = { room: string; title: string; inviter: string; expires: number }
 export type CalendarAlert = { id: string; title: string; start: number }
+export type MeetingCard =
+  | {
+      id: string
+      title: string
+      start: number
+      end: number
+      location: string
+      response: 'pending' | 'accepted' | 'ignored' | 'rejected'
+    }
+  | { id: null; response: 'rejected' | 'cancelled' | 'unavailable' }
 export type Info = { support: string; local: boolean }
 export type Lookup = Profile & { state: Thread['state'] }
 export type Reaction = {
@@ -26,6 +36,7 @@ export type Message = {
   author: string
   requestId: string
   body: string
+  meeting?: MeetingCard | null
   emojiColor?: string | null
   reactions?: Reaction[]
   receipt?: { read: number; unread: number } | null

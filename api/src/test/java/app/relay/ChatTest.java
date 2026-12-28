@@ -180,6 +180,70 @@ class ChatTest {
   }
 
   @Test
+  void meetingCardsArePrivateAndFollowTheInvitation() throws Exception {
+    connect();
+    postAs(A, "contacts/cam/request", Map.of());
+    postAs(C, "contacts/alf/accept", Map.of());
+    postAs(A, "calendar/events", plan("activity", JAN2, JAN2 + HOUR));
+    String id =
+        postAs(A, "calendar/events", plan("meeting", JAN2, JAN2 + HOUR, B, C)).get("id").asText();
+    var inbox = api(B, "inbox", null, 200).at("/threads/0");
+    assertEquals(1, inbox.get("unread").asInt());
+    assertEquals(1, inbox.get("messages").size());
+    var post = inbox.at("/messages/0");
+    assertEquals(A, post.path("author").asText());
+    assertEquals(id, post.at("/meeting/id").asText());
+    assertEquals("Planning", post.at("/meeting/title").asText());
+    assertEquals("pending", post.at("/meeting/response").asText());
+    assertEquals(id, api(C, "inbox", null, 200).at("/threads/0/messages/0/meeting/id").asText());
+    assertEquals(2, api(A, "inbox", null, 200).get("threads").size());
+    String path = "calendar/events/" + id;
+    assertEquals("Private notes", api(B, path, null, 200).path("description").asText());
+    String action = "threads/ben/messages/" + post.get("id").asLong() + "/action";
+    api(A, action, Map.of("action", "edit", "body", "Fake meeting"), 409);
+    api(A, action, Map.of("action", "recall"), 409);
+    api(
+        A,
+        "threads/ben/messages/forward",
+        Map.of(
+            "requestId",
+            UUID.randomUUID(),
+            "ids",
+            List.of(post.get("id").asLong()),
+            "peers",
+            List.of(C)),
+        409);
+    postAs(B, path + "/respond", Map.of("response", "ignored"));
+    String sent = "threads/ben?before=999999999";
+    String received = "threads/alf?before=999999999";
+    assertEquals("ignored", api(B, received, null, 200).at("/0/meeting/response").asText());
+    assertEquals("pending", api(A, sent, null, 200).at("/0/meeting/response").asText());
+    postAs(B, path + "/respond", Map.of("response", "accepted"));
+    assertEquals("accepted", api(A, sent, null, 200).at("/0/meeting/response").asText());
+    postAs(C, path + "/respond", Map.of("response", "rejected"));
+    api(C, path, null, 409);
+    assertEquals("rejected", api(C, received, null, 200).at("/0/meeting/response").asText());
+    postAs(A, path + "/cancel", Map.of());
+    var cancelled = api(B, received, null, 200).at("/0/meeting");
+    assertEquals("cancelled", cancelled.path("response").asText());
+    assertFalse(cancelled.toString().contains("Planning"));
+    api(B, path, null, 409);
+  }
+
+  @Test
+  void chatInviteDetailsRequireMembershipAndAnAvailableInvitation() throws Exception {
+    connect();
+    String id =
+        postAs(A, "calendar/events", plan("meeting", JAN2, JAN2 + HOUR, B)).get("id").asText();
+    api(C, "calendar/events/" + id, null, 409);
+    postAs(B, "contacts/alf/block", Map.of());
+    api(B, "calendar/events/" + id, null, 409);
+    var card = api(B, "inbox", null, 200).at("/threads/0/messages/0/meeting");
+    assertEquals("unavailable", card.path("response").asText());
+    assertFalse(card.toString().contains("Planning"));
+  }
+
+  @Test
   void meetingInvitationsRequireContactsAndTrackEachDecision(@Autowired ApplicationEvents events)
       throws Exception {
     var meeting = plan("meeting", JAN2, JAN2 + HOUR, B, C);

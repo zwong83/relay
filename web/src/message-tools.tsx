@@ -18,7 +18,11 @@ import { call, type Attachment, type Message, type Thread } from './api'
 export const messageText = (m: Message) =>
   m.recalled
     ? 'Message recalled'
-    : [m.body, ...(m.attachments ?? []).map((file) => file.name)].filter(Boolean).join('\n')
+    : m.meeting
+      ? m.meeting.id === null
+        ? 'Meeting invitation · ' + m.meeting.response
+        : 'Meeting invitation · ' + m.meeting.title
+      : [m.body, ...(m.attachments ?? []).map((file) => file.name)].filter(Boolean).join('\n')
 export const fileSize = (size: number) =>
   size < 1024
     ? size + ' B'
@@ -167,14 +171,14 @@ export function MessageActions({
             ? ([['reply', 'Reply', Reply]] as [MessageCommand, string, typeof Reply][])
             : []),
           ['copy', 'Copy', Copy],
-          ['forward', 'Forward', Forward],
+          ...(!message.meeting ? [['forward', 'Forward', Forward]] : []),
           ['select', 'Select', SquareCheck],
           [
             message.pinned ? 'unpin' : 'pin',
             message.pinned ? 'Unpin message' : 'Pin message',
             message.pinned ? PinOff : Pin,
           ],
-          ...(mine && connected
+          ...(mine && connected && !message.meeting
             ? [
                 ...(!message.emojiColor ? [['edit', 'Edit', SquarePen]] : []),
                 ['resend', 'Resend', RotateCcw],

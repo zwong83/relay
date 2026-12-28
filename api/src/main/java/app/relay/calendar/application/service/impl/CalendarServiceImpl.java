@@ -130,6 +130,11 @@ public class CalendarServiceImpl implements CalendarService {
             && Set.of("meeting", "leave", "holiday", "activity").contains(event.kind()),
         "Choose an event type.");
     validateTime(event.start(), event.end());
+    // Older clients sent only UTC timestamps.
+    ZoneId local = zone(event.zone() == null ? "UTC" : event.zone());
+    check(
+        event.start() >= midnight(LocalDate.now(clock.withZone(local)), local),
+        "Choose today or a later date.");
     check(
         event.alertMinutes() != null && event.alertMinutes() >= 0 && event.alertMinutes() <= 1440,
         "Choose an alert between 0 and 1440 minutes.");

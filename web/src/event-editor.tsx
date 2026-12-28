@@ -24,6 +24,7 @@ type EditorProps = {
   contacts: Profile[]
   initialGuest?: Profile
   date: Date
+  today: string
   initialMinute?: number
   onCreated: (event: EventDraft) => void
   close: () => void
@@ -227,6 +228,7 @@ export function EventEditor({
   contacts,
   initialGuest,
   date,
+  today,
   initialMinute,
   onCreated,
   close,
@@ -246,16 +248,19 @@ export function EventEditor({
   const meeting = kind === 'meeting'
   const start = localTime(day, allDay ? '00:00' : times.from)
   const end = localTime(meeting ? day : lastDay, allDay ? '00:00' : times.to, allDay)
-  const { busy, notice } = useConflicts(meeting ? self.handle : '', guests, start, end)
+  const past = day < today
+  const { busy, notice } = useConflicts(meeting && !past ? self.handle : '', guests, start, end)
   const invalid = !Number.isFinite(start + end)
     ? 'Choose a valid local date and time.'
-    : start >= end
-      ? 'The event must end after it starts.'
-      : meeting && end - start > 86400000
-        ? 'Choose a meeting of up to 24 hours.'
-        : end - start > 366 * 86400000
-          ? 'Choose up to 366 days.'
-          : ''
+    : past
+      ? 'Choose today or a later date.'
+      : start >= end
+        ? 'The event must end after it starts.'
+        : meeting && end - start > 86400000
+          ? 'Choose a meeting of up to 24 hours.'
+          : end - start > 366 * 86400000
+            ? 'Choose up to 366 days.'
+            : ''
 
   useLayoutEffect(() => {
     const node = dialog.current!
@@ -275,6 +280,7 @@ export function EventEditor({
       location: meeting && online ? 'Online' : value('location'),
       start,
       end,
+      zone,
       alertMinutes: Number(value('alertMinutes')),
       participants: meeting ? guests : [],
     }
@@ -364,6 +370,7 @@ export function EventEditor({
               <input
                 type="date"
                 required
+                min={today}
                 value={day}
                 onChange={(e) => {
                   const next = e.target.value
@@ -378,7 +385,7 @@ export function EventEditor({
                 <input
                   type="date"
                   required
-                  min={day}
+                  min={past ? today : day}
                   value={lastDay}
                   onChange={(e) => setLastDay(e.target.value)}
                 />

@@ -128,7 +128,7 @@
   opacity: 1;
 }
 @media (hover: hover) {
-  .cal-slots button:hover span {
+  .cal-slots button:enabled:hover span {
     opacity: 1;
   }
 }

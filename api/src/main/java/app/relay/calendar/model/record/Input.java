@@ -9,5 +9,6 @@ public record Input(
     String location,
     Long start,
     Long end,
+    String zone,
     Integer alertMinutes,
     List<String> participants) {}

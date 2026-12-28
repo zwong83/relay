@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { CircleCheck, TriangleAlert } from 'lucide-react'
 import {
   addDays,
@@ -13,6 +13,7 @@ import {
 import './calendar-timeline.css'
 
 type Props = {
+  now: number
   days: Date[]
   date: Date
   self: { display_name: string }
@@ -72,11 +73,13 @@ function positionEvents<T>(items: { item: T; from: number; to: number; allDay: b
 
 function SlotColumn({
   day,
+  past,
   compare,
   selected,
   choose,
 }: {
   day: Date
+  past: boolean
   compare: boolean
   selected?: number
   choose: (minute: number) => void
@@ -90,7 +93,7 @@ function SlotColumn({
         return (
           <button
             key={minute}
-            disabled={!valid}
+            disabled={past || !valid}
             tabIndex={focused === minute ? 0 : -1}
             aria-label={
               compare ? 'Select ' + label : 'Create event on ' + dateKey(day) + ' at ' + label
@@ -116,6 +119,7 @@ function SlotColumn({
 }
 
 export function CalendarTimeline({
+  now,
   days,
   date,
   self,
@@ -127,7 +131,6 @@ export function CalendarTimeline({
   create,
 }: Props) {
   const [selected, select] = useState<number>()
-  const [now, setNow] = useState(Date.now)
   const scroll = useRef<HTMLDivElement>(null)
   const week = days.length > 1
   const compare = busy !== undefined
@@ -138,7 +141,8 @@ export function CalendarTimeline({
   const today = dateKey(new Date(now))
   const minute = localMinutes(now)
   const showNow = days.some((day) => dateKey(day) === today)
-  const times = selected === undefined ? undefined : slotTimes(selected)
+  const past = dateKey(date) < today
+  const times = selected === undefined || past ? undefined : slotTimes(selected)
   const overlap =
     times &&
     [...events, ...(busy ?? [])].some(
@@ -146,10 +150,6 @@ export function CalendarTimeline({
         item.start < Date.parse(dateKey(date) + 'T' + times.to) &&
         item.end > Date.parse(dateKey(date) + 'T' + times.from),
     )
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 30000)
-    return () => clearInterval(id)
-  }, [])
   // A date change remounts the timeline. Background refreshes should keep the user's scroll position.
   useLayoutEffect(() => {
     const el = scroll.current!
@@ -271,8 +271,9 @@ export function CalendarTimeline({
               >
                 <SlotColumn
                   day={day}
+                  past={dateKey(day) < today}
                   compare={compare}
-                  selected={selected}
+                  selected={times ? selected : undefined}
                   choose={(m) => (compare ? select(m) : create(day, m))}
                 />
                 {positionEvents(items).map(({ item, style }) => eventBlock(item, day, style))}
@@ -299,7 +300,9 @@ export function CalendarTimeline({
       </div>
       {compare && (
         <div className="cal-choice">
-          {selected !== undefined && times ? (
+          {past ? (
+            <small>Choose today or a later date to plan a meeting.</small>
+          ) : selected !== undefined && times ? (
             <>
               <div role="status">
                 <strong>

@@ -65,7 +65,8 @@ class Chat {
       List<Attachment> attachments,
       List<Emoji.Reaction> reactions,
       List<Mentions.Span> mentions,
-      Receipt receipt) {}
+      Receipt receipt,
+      Schedule.Card meeting) {}
 
   record Window(String channel, long since, boolean closed) {}
 
@@ -193,6 +194,14 @@ where not p.recalled and p.id in (%s) group by p.id
     boolean group = w.channel.startsWith("g-");
     Map<Long, Set<String>> recipients = group ? mentions.recipients(ids) : Map.of();
     Map<Long, Receipt> counts = group ? receipts(ids) : Map.of();
+    var cards =
+        schedule.cards(
+            me,
+            w.channel,
+            rows.stream()
+                .map(row -> (String) row.get("meeting_id"))
+                .filter(Objects::nonNull)
+                .toList());
     return rows.stream()
         .map(
             row ->
@@ -202,7 +211,10 @@ where not p.recalled and p.id in (%s) group by p.id
                     w,
                     reactions.getOrDefault(row.get("id"), List.of()),
                     recipients.getOrDefault(row.get("id"), Set.of()),
-                    counts.get(row.get("id"))))
+                    counts.get(row.get("id")),
+                    row.get("meeting_id") instanceof String meeting
+                        ? cards.getOrDefault(meeting, Schedule.Card.inactive("cancelled"))
+                        : null))
         .toList();
   }
 
@@ -212,7 +224,8 @@ where not p.recalled and p.id in (%s) group by p.id
       Window w,
       List<Emoji.Reaction> reactions,
       Set<String> recipients,
-      Receipt receipt) {
+      Receipt receipt,
+      Schedule.Card meeting) {
     long id = ((Number) row.get("id")).longValue();
     boolean recalled = (boolean) row.get("recalled");
     Quote quote = null;
@@ -265,7 +278,8 @@ where not p.recalled and p.id in (%s) group by p.id
         files,
         recalled ? List.of() : reactions,
         Mentions.spans(body, me, recipients),
-        receipt);
+        receipt,
+        recalled ? null : meeting);
   }
 
   List<Entry> page(Window w, long before, String me) {
@@ -604,6 +618,7 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
     requireMessaging(me, peer, w);
     var row = available(me, w, id, true);
     check(me.equals(row.get("author")), "Only the sender can change this message.");
+    check(row.get("meeting_id") == null, "Manage the meeting from its event details.");
     if (input.action.equals("edit")) {
       check(row.get("emoji_color") == null, "Custom emoji cannot be edited.");
       check(input.body != null, "Message text required.");
@@ -780,6 +795,7 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
     for (String destination : new TreeSet<>(input.peers)) {
       for (long id : ids) {
         var original = available(me, source, id, true);
+        check(original.get("meeting_id") == null, "Meeting invitations cannot be forwarded.");
         var request =
             UUID.nameUUIDFromBytes(
                 (input.requestId + ":" + destination + ":" + id).getBytes(StandardCharsets.UTF_8));

@@ -1,14 +1,7 @@
-.group-profile,
 .group-access {
   text-align: center;
   overflow-wrap: anywhere;
 }
-.group-photo {
-  position: relative;
-  width: fit-content;
-  margin: 0 auto;
-}
-.shell .group-photo .avatar,
 .shell .group-access > .avatar {
   width: 76px;
   height: 76px;
@@ -24,8 +17,8 @@
   position: absolute;
   right: -8px;
   bottom: -4px;
-  width: 35px;
-  min-height: 35px;
+  width: 40px;
+  min-height: 40px;
   padding: 0;
   justify-content: center;
   border-radius: 50%;
@@ -34,7 +27,6 @@
 .group-photo button svg {
   width: 15px;
 }
-.group-profile h2,
 .group-access h2 {
   font-size: 21px;
   letter-spacing: -0.5px;
@@ -55,16 +47,12 @@
   width: 13px;
   height: 13px;
 }
-.group-profile p,
 .group-access p,
 .group-picker p {
   white-space: pre-wrap;
   line-height: 1.55;
   font-size: 13px;
   padding: 12px 0 16px;
-}
-.group-profile p {
-  color: var(--ink);
 }
 .group-details h3,
 .group-picker h3 {
@@ -74,8 +62,7 @@
 .group-buttons,
 .group-heading,
 .group-person,
-.group-search,
-.group-footer {
+.group-search {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -101,9 +88,7 @@
   background: var(--wash);
   border-radius: 12px;
 }
-.group-heading,
-.group-requests,
-.group-footer {
+.group-requests {
   margin-top: 20px;
   border-top: 1px solid var(--edge);
   padding-top: 16px;
@@ -114,8 +99,6 @@
 .group-heading > button {
   margin-left: auto;
   gap: 4px;
-  min-height: 34px;
-  padding: 7px 10px;
 }
 .group-heading small {
   font-size: 12px;
@@ -181,13 +164,6 @@
 .group-member-info button {
   width: 100%;
   margin-top: 6px;
-}
-.group-footer {
-  flex-wrap: wrap;
-  gap: 2px;
-}
-.group-footer button {
-  flex: 1 1 auto;
 }
 .group-danger {
   color: var(--danger);
@@ -266,7 +242,7 @@
   .group-buttons > button {
     font-size: 12px;
   }
-  .group-buttons svg,
+  .group-buttons:not(.detail-quick) svg,
   .group-card > svg {
     display: none;
   }
@@ -276,8 +252,5 @@
   }
   .group-heading > svg {
     display: none;
-  }
-  .group-heading > button {
-    min-height: 42px;
   }
 }

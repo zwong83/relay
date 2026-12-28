@@ -175,10 +175,27 @@ values(?,?,?,?,?,?,?,?,?)
         "insert into calendar_participants(event_id,handle,response) values(?,?,'accepted')",
         id,
         me);
-    if (!guests.isEmpty())
+    if (!guests.isEmpty()) {
       s.db.batchUpdate(
           "insert into calendar_participants(event_id,handle,response) values(?,?,'pending')",
           guests.stream().map(handle -> new Object[] {id, handle}).toList());
+      long now = s.now();
+      s.db.batchUpdate(
+          "insert into posts(channel,author,request_id,body,sent_at,meeting_id)"
+              + " values(?,?,?,?,?,?)",
+          guests.stream()
+              .map(
+                  guest ->
+                      new Object[] {
+                        Contacts.channel(me, guest),
+                        me,
+                        UUID.randomUUID().toString(),
+                        s.content.encrypt("Meeting invitation"),
+                        now,
+                        id
+                      })
+              .toList());
+    }
     s.notifyUsers(participants.toArray(String[]::new));
     return Map.of("id", id);
   }
@@ -243,6 +260,76 @@ where e.id=? and mine.handle=? and mine.response in ('pending','ignored')
   List<Event> invitations() {
     String me = s.me();
     return events(me, VISIBLE_INVITATION, me, s.now(), me, me, me, me);
+  }
+
+  @GetMapping("/events/{id}")
+  Event details(@PathVariable String id) {
+    String me = s.me();
+    var visible =
+        events(
+            me,
+            "e.id=? and ((mine.handle=? and mine.response='accepted') or ("
+                + VISIBLE_INVITATION
+                + "))",
+            id,
+            me,
+            me,
+            s.now(),
+            me,
+            me,
+            me,
+            me);
+    check(!visible.isEmpty(), "Meeting unavailable.");
+    return visible.getFirst();
+  }
+
+  record Card(String id, String title, Long start, Long end, String location, String response) {
+    static Card inactive(String response) {
+      return new Card(null, null, null, null, null, response);
+    }
+  }
+
+  // Resolve only the two chat partners' invitation. Fetch the full roster on opening the card.
+  Map<String, Card> cards(String me, String channel, List<String> ids) {
+    if (ids.isEmpty()) return Map.of();
+    String[] handles = channel.split(":", 2);
+    String other = me.equals(handles[0]) ? handles[1] : handles[0];
+    boolean connected =
+        s.exists(
+            "accounts peer where peer.handle=? and " + CONTACT, other, s.now(), me, me, me, me);
+    var args = new ArrayList<Object>(List.of(me, other, me, other));
+    args.addAll(ids);
+    var cards = new HashMap<String, Card>();
+    for (var row :
+        s.rows(
+            """
+            select e.id,e.organizer,e.title,e.starts_at,e.ends_at,e.location,p.response
+            from calendar_events e join calendar_participants p on p.event_id=e.id
+            where e.organizer in (?,?) and p.handle in (?,?) and p.handle<>e.organizer
+            and e.id in (%s)
+            """
+                .formatted(placeholders(ids)),
+            args.toArray())) {
+      String id = (String) row.get("id");
+      String response = (String) row.get("response");
+      boolean organizer = me.equals(row.get("organizer"));
+      if (!organizer && response.equals("rejected")) {
+        cards.put(id, Card.inactive("rejected"));
+      } else if (!organizer && !connected && !response.equals("accepted")) {
+        cards.put(id, Card.inactive("unavailable"));
+      } else {
+        cards.put(
+            id,
+            new Card(
+                id,
+                s.content.decrypt((String) row.get("title")),
+                (Long) row.get("starts_at"),
+                (Long) row.get("ends_at"),
+                s.content.decrypt((String) row.get("location")),
+                organizer && response.equals("ignored") ? "pending" : response));
+      }
+    }
+    return cards;
   }
 
   int invitationCount(String me) {

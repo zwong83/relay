@@ -469,21 +469,9 @@ dialog.drawer::backdrop {
   border: 0;
   overflow-wrap: anywhere;
 }
-.drawer section > button svg {
-  color: var(--accent);
-}
 .account-menu hr {
   border: 0;
   border-top: 1px solid var(--edge);
-}
-.drawer .row {
-  padding-inline: 0;
-}
-.drawer .row button {
-  font-size: 12px;
-}
-.drawer section > button {
-  width: 100%;
 }
 @media (min-width: 1100px) {
   .floating:has(.account-menu[open]):not(.expanded) main {

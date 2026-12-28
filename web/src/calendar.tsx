@@ -351,7 +351,7 @@ export function CalendarPanel({
         overlay && (
           <CalendarDetails
             event={overlay === 'invitations' ? undefined : (activeEvent ?? overlay)}
-            self={self}
+            me={self.handle}
             revision={revision}
             refresh={refresh}
             close={() => show(undefined)}

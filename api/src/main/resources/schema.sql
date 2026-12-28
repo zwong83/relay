@@ -90,6 +90,8 @@ alter table posts add column if not exists recalled boolean not null default fal
 alter table posts add column if not exists reply_id bigint;
 alter table posts add column if not exists forwarded boolean not null default false;
 alter table posts add column if not exists emoji_color varchar(7);
+-- Keep the reference after cancellation so the chat can display a cancelled card.
+alter table posts add column if not exists meeting_id varchar(36);
 create table if not exists post_mentions (
   post_id bigint references posts on delete cascade,
   period_id bigint references participants(period_id) on delete cascade,

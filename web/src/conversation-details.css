@@ -1,0 +1,290 @@
+dialog.drawer[open] {
+  --drawer-space: 16px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--panel);
+  box-shadow: 0 16px 48px #061d2926;
+}
+.drawer > header {
+  height: 58px;
+  padding: 0 14px 0 20px;
+}
+.drawer > header button:last-child {
+  box-shadow: none;
+  border: none;
+  background: transparent;
+  min-height: 42px;
+  min-width: 42px;
+}
+.drawer > header button:last-child:hover {
+  background: var(--wash);
+}
+.drawer > section {
+  overscroll-behavior: contain;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: var(--drawer-space);
+}
+.detail-profile {
+  position: relative;
+  isolation: isolate;
+  text-align: center;
+  padding: 24px 6px 0;
+  overflow-wrap: anywhere;
+}
+.detail-profile::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 auto;
+  height: 72px;
+  border-radius: 16px;
+  background:
+    repeating-radial-gradient(
+      ellipse 130px 94px at 3% 140%,
+      transparent 0 22px,
+      color-mix(in srgb, var(--accent) 13%, transparent) 23px,
+      transparent 24px 35px
+    ),
+    repeating-radial-gradient(
+      ellipse 104px 126px at 103% -42%,
+      transparent 0 26px,
+      color-mix(in srgb, var(--accent) 17%, transparent) 27px,
+      transparent 28px 40px
+    ),
+    linear-gradient(116deg, var(--wash), color-mix(in srgb, var(--accent) 27%, var(--panel)));
+}
+.detail-portrait {
+  position: relative;
+  width: fit-content;
+  margin: auto;
+  display: flex;
+}
+.shell .detail-portrait .avatar {
+  width: 80px;
+  height: 80px;
+  border-radius: 26px;
+  overflow: hidden;
+  font-size: 25px;
+  box-shadow: 0 0 0 5px var(--panel);
+}
+.detail-portrait .primary {
+  border-color: var(--panel);
+}
+.detail-profile h2 {
+  font-size: 21px;
+  line-height: 1.22;
+  margin: 14px 0 5px;
+  font-weight: 680;
+  letter-spacing: -0.55px;
+}
+.detail-handle {
+  color: var(--dim);
+  font-size: 13px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 5px 8px;
+}
+.detail-handle .user-status {
+  margin: 0;
+  padding: 3px 7px;
+  border-radius: 8px;
+  background: var(--wash);
+  max-width: 100%;
+  white-space: normal;
+}
+.detail-profile p {
+  font-size: 13px;
+  padding: 12px 0 0;
+  white-space: pre-wrap;
+  line-height: 1.55;
+}
+.detail-quick {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+}
+.detail-quick > button {
+  flex: 1;
+  justify-content: center;
+  min-height: 44px;
+  font-weight: 620;
+  gap: 7px;
+}
+.detail-quick .primary {
+  box-shadow: none;
+}
+.detail-list,
+.detail-members {
+  background: var(--raised);
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  margin-top: 16px;
+  padding: 4px 8px;
+}
+.detail-list > button {
+  width: 100%;
+  min-height: 48px;
+  gap: 11px;
+  font-size: 13px;
+  font-weight: 560;
+  padding: 11px 8px;
+}
+.detail-list > button + button {
+  border-top: 1px solid var(--edge);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.detail-list svg {
+  color: var(--dim);
+}
+.detail-list svg:not(:first-child) {
+  margin-left: auto;
+  width: 16px;
+}
+.detail-list [role='switch']::after {
+  content: '';
+  flex: none;
+  width: 36px;
+  height: 22px;
+  border-radius: 99px;
+  margin-left: auto;
+  background: radial-gradient(circle at 11px 50%, var(--raised) 7px, transparent 8px), var(--dim);
+}
+.detail-list [aria-checked='true']::after {
+  background:
+    radial-gradient(circle at 25px 50%, var(--on-primary) 7px, transparent 8px), var(--bubble);
+}
+.detail-list [aria-checked='true'] svg {
+  color: var(--accent);
+}
+.detail-list.detail-danger button,
+.detail-list.detail-danger svg,
+.detail-list .group-danger,
+.detail-list .group-danger svg {
+  color: var(--danger);
+}
+.detail-list.detail-danger button:hover,
+.detail-list .group-danger:hover {
+  background: color-mix(in srgb, var(--danger) 8%, var(--raised));
+}
+.detail-danger small {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  white-space: normal;
+  color: var(--dim);
+  margin-top: 4px;
+}
+.detail-members {
+  padding: 12px;
+}
+.detail-members .group-heading {
+  gap: 6px;
+}
+.detail-members .group-heading svg {
+  width: 16px;
+}
+.detail-members .group-heading button {
+  background: var(--wash);
+  color: var(--accent);
+  box-shadow: none;
+  min-height: 40px;
+  padding-inline: 8px;
+}
+.detail-members .member-grid {
+  margin-top: 8px;
+  gap: 6px 3px;
+}
+.member-grid button[aria-pressed='true'] {
+  background: var(--wash);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.detail-members .group-member-info {
+  border: 1px solid var(--edge);
+  line-height: 1.5;
+  padding: 12px;
+}
+.detail-members .group-member-info button {
+  min-height: 42px;
+  padding-inline: 6px;
+}
+.detail-members .group-hint {
+  border-top: 1px solid var(--edge);
+  padding: 10px 0 0;
+  margin-top: 6px;
+  font-size: 11px;
+}
+.detail-members .show-members {
+  min-height: 42px;
+  width: 100%;
+}
+.drawer > section > [role='alert'] {
+  color: var(--danger);
+}
+@media (max-width: 760px) {
+  dialog.drawer[open] {
+    inset: auto 0 0;
+    margin-inline: auto;
+    max-width: 100%;
+    width: min(100%, 480px);
+    max-height: 94dvh;
+    border-radius: 22px 22px 0 0;
+  }
+  dialog.drawer::backdrop {
+    background: #06101880;
+    backdrop-filter: blur(3px);
+  }
+  .drawer > section {
+    padding-bottom: calc(var(--drawer-space) + env(safe-area-inset-bottom));
+  }
+  .drawer .detail-quick svg {
+    display: block;
+  }
+  .drawer button {
+    touch-action: manipulation;
+  }
+}
+@media (max-width: 360px) {
+  dialog.drawer[open] {
+    --drawer-space: 12px;
+  }
+  .detail-members {
+    padding: 10px;
+  }
+  .detail-profile p {
+    font-size: 12px;
+  }
+}
+@media (max-height: 710px) {
+  .drawer > header {
+    height: 50px;
+  }
+  .detail-profile {
+    padding-top: 14px;
+  }
+  .detail-profile::before {
+    height: 52px;
+  }
+  .shell .detail-portrait .avatar {
+    height: 64px;
+    width: 64px;
+    border-radius: 21px;
+    font-size: 21px;
+  }
+  .detail-profile h2 {
+    margin-top: 11px;
+  }
+  .detail-quick,
+  .detail-list,
+  .detail-members {
+    margin-top: 12px;
+  }
+  .detail-list > button {
+    min-height: 44px;
+    padding-block: 9px;
+  }
+}

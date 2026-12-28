@@ -25,7 +25,6 @@ import {
   Search,
   ArrowUp,
   SquarePen,
-  UserMinus,
   UserPlus,
   UsersRound,
   X,
@@ -44,8 +43,9 @@ import './floating.css'
 import './messages.css'
 import './groups.css'
 import { CalendarPanel } from './calendar'
-import { CalendarReminders } from './calendar-details'
+import { CalendarReminders, MeetingMessage } from './calendar-details'
 import { GroupDetails } from './group-details'
+import { ContactDetails, ConversationOptions } from './conversation-details'
 import { EmojiLibrary, SaveEmoji, WordEmoji } from './emoji'
 import { UserStatus } from './status'
 import { MessageInput } from './mentions'
@@ -459,7 +459,7 @@ function Conversation({
   togglePin: () => Promise<void>
   toggleMute: () => Promise<void>
   calls: ReturnType<typeof useCalls>
-  refresh: () => void
+  refresh: () => Promise<void>
   details: () => void
 }) {
   const { peer, messages, state } = thread
@@ -970,7 +970,14 @@ function Conversation({
           <p>
             <strong>{pinnedPreview.name}</strong> · {when(pinnedPreview.time)}
           </p>
-          {pinnedPreview.emojiColor ? (
+          {pinnedPreview.meeting ? (
+            <MeetingMessage
+              meeting={pinnedPreview.meeting}
+              me={me}
+              mine={pinnedPreview.author === me}
+              refresh={refresh}
+            />
+          ) : pinnedPreview.emojiColor ? (
             <WordEmoji emoji={pinnedPreview.body} color={pinnedPreview.emojiColor} />
           ) : (
             pinnedPreview.body && (
@@ -987,14 +994,16 @@ function Conversation({
           >
             Reply
           </button>
-          <button
-            onClick={() => {
-              setForwarding([pinnedPreview.id])
-              setPinnedPreviewId(undefined)
-            }}
-          >
-            Forward
-          </button>
+          {!pinnedPreview.meeting && (
+            <button
+              onClick={() => {
+                setForwarding([pinnedPreview.id])
+                setPinnedPreviewId(undefined)
+              }}
+            >
+              Forward
+            </button>
+          )}
         </Modal>
       )}
       {selected.length > 0 && (
@@ -1008,7 +1017,9 @@ function Conversation({
             Copy
           </button>
           <button
-            disabled={!selectedMessages.length || selectedMessages.some((m) => m.recalled)}
+            disabled={
+              !selectedMessages.length || selectedMessages.some((m) => m.recalled || m.meeting)
+            }
             onClick={() => setForwarding(selectedMessages.map((m) => m.id))}
           >
             <Forward size={15} />
@@ -1125,6 +1136,8 @@ function Conversation({
                     )}
                     {m.recalled ? (
                       <div className="message-recalled">Message recalled</div>
+                    ) : m.meeting ? (
+                      <MeetingMessage meeting={m.meeting} mine={mine} me={me} refresh={refresh} />
                     ) : (
                       <>
                         {m.emojiColor && !mine ? (
@@ -1622,24 +1635,30 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
       void refresh()
     }
   }
+  function changeContact(p: string, verb: string) {
+    if (
+      verb === 'block' &&
+      !confirm(
+        'Stop direct contact? You will still see each other in shared groups. You can leave a group or report an interaction separately.',
+      )
+    )
+      return
+    void run('contacts/' + p + '/' + verb, () => {
+      if (verb === 'accept') open(p)
+      else if (verb === 'request') modal('Requests')
+      else if (panel === 'Conversation details' || panel === 'Add contact') modal()
+    })
+  }
+  const options = panel === 'Conversation details' && current && (
+    <ConversationOptions
+      thread={current}
+      update={(path, data) => run(path, undefined, data)}
+      report={() => modal('Support')}
+    />
+  )
   function row(p: string, title: string, state: Thread['state'], avatar?: string, status?: string) {
     const action = (verb: string, label: string, icon?: ReactNode) => (
-      <button
-        onClick={() => {
-          if (
-            verb === 'block' &&
-            !confirm(
-              'Stop direct contact? You will still see each other in shared groups. You can leave a group or report an interaction separately.',
-            )
-          )
-            return
-          void run('contacts/' + p + '/' + verb, () => {
-            if (verb === 'accept') open(p)
-            else if (verb === 'request') modal('Requests')
-            else if (panel === 'Conversation details' || panel === 'Add contact') modal()
-          })
-        }}
-      >
+      <button onClick={() => changeContact(p, verb)}>
         {icon}
         {label}
       </button>
@@ -1662,7 +1681,7 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
         {state === 'none' && !p.startsWith('~') && action('request', 'Connect', <UserPlus />)}
         {state === 'cooldown' && <small>Seven-day wait after decline</small>}
         {state === 'blocked' && action('unblock', 'Unblock')}
-        {state === 'connected' && (panel === 'Contacts' || panel === 'Conversation details') && (
+        {state === 'connected' && panel === 'Contacts' && (
           <button
             className="availability-link"
             title={'View availability for ' + title}
@@ -1672,19 +1691,13 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
             <CalendarDays />
           </button>
         )}
-        {state === 'connected' &&
-          (panel === 'Conversation details' ? (
-            action('remove', 'Remove', <UserMinus />)
-          ) : (
-            <button onClick={() => open(p)} aria-label="Message" title="Message">
-              <MessageCircle />
-              <span>Message</span>
-            </button>
-          ))}
-        {(panel === 'Conversation details' || state === 'received') &&
-          state !== 'blocked' &&
-          !p.startsWith('~') &&
-          action('block', 'Block', <Ban />)}
+        {state === 'connected' && (
+          <button onClick={() => open(p)} aria-label="Message" title="Message">
+            <MessageCircle />
+            <span>Message</span>
+          </button>
+        )}
+        {state === 'received' && !p.startsWith('~') && action('block', 'Block', <Ban />)}
       </div>
     )
   }
@@ -2153,6 +2166,7 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
               {current.members ? (
                 <GroupDetails
                   key={current.peer}
+                  options={options}
                   group={current}
                   me={me}
                   contacts={contacts}
@@ -2162,16 +2176,14 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
                   succession={() => modal('Request ownership')}
                 />
               ) : (
-                <>
-                  {person(current)}
-                  <p>{current.description}</p>
-                  <p>
-                    Removing a contact ends sending. Earlier messages stay visible. Blocking does
-                    not hide shared group messages.
-                  </p>
-                </>
+                <ContactDetails
+                  contact={current}
+                  act={(verb) => changeContact(current.peer, verb)}
+                  availability={() => openCalendar(current.peer)}
+                >
+                  {options}
+                </ContactDetails>
               )}
-              <button onClick={() => modal('Support')}>Report an interaction</button>
             </>
           )}
           {error && <p role="alert">{error}</p>}

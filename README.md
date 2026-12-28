@@ -55,7 +55,9 @@ The inbox uses repeatable-read isolation. Write operations acquire row locks ins
 
 ## Calendars and meetings
 
-Open **Calendar** to see your month. Tap an event for details or tap a date with events to scroll through its agenda. **View timeline** opens that day's time slots. Empty dates open the timeline directly. In **Day** or **Week**, select an empty half-hour slot to open the editor with the date and time filled in. You can adjust both times or use **New event** to schedule a meeting, record leave, add a holiday or block time for another activity. Times use your browser's time zone.
+Open **Calendar** to see your month. Tap an event for details or tap a date with events to scroll through its agenda. **View timeline** opens that day's time slots. Empty dates open the timeline directly. In **Day** or **Week**, select an empty half-hour slot to open the editor with the date and time filled in. You can adjust both times or use **New event** to schedule a meeting, record leave, add a holiday or block time for another activity.
+
+New events must start today or later in your browser's time zone. You can still view past events and choose any time today.
 
 Choose a connected contact and a date to compare your schedules side by side. Select a start time to check for conflicts, then choose **Create** to open the editor with that contact added. The server returns only merged **Busy** intervals for the contact, clipped to the selected day. It keeps titles, descriptions, locations, event types and participant names private. You can also open availability from **Contacts**.
 

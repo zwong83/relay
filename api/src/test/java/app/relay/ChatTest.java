@@ -15,6 +15,8 @@ import app.relay.updates.api.LiveUpdates;
 import com.fasterxml.jackson.databind.*;
 import jakarta.servlet.http.Cookie;
 import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.stream.IntStream;
@@ -148,6 +150,27 @@ class ChatTest {
             15,
             "participants",
             List.of(guests)));
+  }
+
+  @Test
+  void eventStartCannotPrecedeLocalMidnight() throws Exception {
+    connect();
+    for (String name : List.of("Asia/Kuala_Lumpur", "America/Los_Angeles")) {
+      ZoneId zone = ZoneId.of(name);
+      long today = LocalDate.now(clock.withZone(zone)).atStartOfDay(zone).toInstant().toEpochMilli();
+      var meeting = plan("meeting", today - 1, today + HOUR, B);
+      meeting.put("zone", name);
+      api(A, "calendar/events", meeting, 409);
+      var leave = plan("leave", today, today + Rules.DAY);
+      leave.put("zone", name);
+      postAs(A, "calendar/events", leave);
+    }
+    api(A, "calendar/events", plan("activity", clock.millis() - 2 * Rules.DAY, clock.millis()), 409);
+    var holiday = plan("holiday", JAN2, JAN2 + Rules.DAY);
+    holiday.put("zone", "Moon");
+    api(A, "calendar/events", holiday, 409);
+    assertFalse(exists("posts where meeting_id is not null"));
+    assertEquals(0, api(B, "calendar/invitations", null, 200).size());
   }
 
   @Test
@@ -380,7 +403,7 @@ class ChatTest {
     postAs(B, respond, Map.of("response", "ignored"));
     assertEquals(0, api(B, "inbox", null, 200).get("invitationCount").asInt());
     postAs(B, respond, Map.of("response", "accepted"));
-    postAs(A, "calendar/events", plan("activity", soon - HOUR, soon));
+    postAs(A, "calendar/events", plan("activity", clock.millis(), soon));
     postAs(A, "calendar/events", plan("leave", soon + HOUR, soon + 2 * HOUR));
     meeting.put("alertMinutes", 0);
     postAs(A, "calendar/events", meeting);

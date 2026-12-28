@@ -39,6 +39,43 @@ async function openEditor(page: Page, fromContact = false) {
   return { editor, created, checks }
 }
 
+test('New events start no earlier than today in the calendar time zone', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2029-05-13T16:30:00Z'))
+  const { editor, created } = await openEditor(page)
+  const date = editor.getByLabel('Date', { exact: true })
+  const create = editor.getByRole('button', { name: 'Create event' })
+  await expect(date).toHaveAttribute('min', '2029-05-14')
+  await date.fill('2029-05-13')
+  await expect(editor.getByRole('alert')).toHaveText('Choose today or a later date.')
+  await expect(create).toBeDisabled()
+  await editor.getByRole('combobox', { name: 'Event type' }).click()
+  await editor.getByRole('option', { name: /Leave/ }).click()
+  await expect(create).toBeDisabled()
+  await expect(editor.getByLabel('End date')).toHaveAttribute('min', '2029-05-14')
+  await editor.getByLabel('Title').fill('Day off')
+  await editor.getByLabel('Start date').fill('2029-05-14')
+  await create.click()
+  await expect(editor).toHaveCount(0)
+  expect(created).toEqual([
+    expect.objectContaining({
+      start: Date.parse('2029-05-13T16:00:00Z'),
+      zone: 'Asia/Kuala_Lumpur',
+    }),
+  ])
+})
+
+test('An open event editor updates the earliest date at local midnight', async ({ page }) => {
+  await page.clock.install({ time: new Date('2029-05-14T15:59:30Z') })
+  const { editor } = await openEditor(page)
+  const date = editor.getByLabel('Date', { exact: true })
+  await expect(date).toHaveValue('2029-05-14')
+  await page.clock.fastForward(60000)
+  await expect(date).toHaveAttribute('min', '2029-05-15')
+  await expect(editor.getByRole('button', { name: 'Create event' })).toBeDisabled()
+  await date.fill('2029-05-15')
+  await expect(editor.getByRole('button', { name: 'Create event' })).toBeEnabled()
+})
+
 test('Event editor shows conflicts by participant and still creates the meeting', async ({
   page,
 }) => {
@@ -84,6 +121,7 @@ test('Event editor shows conflicts by participant and still creates the meeting'
       start,
       end,
       location: 'Boardroom',
+      zone: 'Asia/Kuala_Lumpur',
       alertMinutes: 30,
       participants: ['maya', 'joey'],
     },

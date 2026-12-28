@@ -166,6 +166,28 @@ test('A narrow calendar keeps controls in view and dates open their agenda', asy
   await page.screenshot({ animations: 'disabled', path: info.outputPath('compact-contact.png') })
 })
 
+test('Past days remain viewable without offering event creation', async ({ page }) => {
+  await openCalendar(page)
+  const view = calendar(page)
+  await view.getByRole('button', { name: /February 28, 2028/ }).click()
+  const agenda = page.getByRole('dialog', { name: /February 28, 2028/ })
+  await expect(agenda.getByText('Sketch session')).toBeVisible()
+  await expect(agenda.getByRole('button', { name: 'New event' })).toBeDisabled()
+  await agenda.getByRole('button', { name: 'View timeline' }).click()
+  await expect(view.getByRole('button', { name: 'New event' })).toBeDisabled()
+  const yesterday = view.getByRole('button', { name: 'Create event on 2028-02-28 at 09:00' })
+  await expect(yesterday).toBeDisabled()
+  await view.getByRole('button', { name: 'Week', exact: true }).click()
+  await expect(yesterday).toBeDisabled()
+  await expect(
+    view.getByRole('button', { name: 'Create event on 2028-02-29 at 07:00' }),
+  ).toBeEnabled()
+  await view.getByRole('button', { name: 'View availability for Maya Chen' }).click()
+  await view.getByLabel('Choose date').fill('2028-02-28')
+  await expect(view.getByRole('button', { name: 'Select 09:30' })).toBeDisabled()
+  await expect(view.getByText('Choose today or a later date to plan a meeting.')).toBeVisible()
+})
+
 test('Day and week time slots open an editable meeting on the chosen date', async ({ page }) => {
   await openCalendar(page)
   const view = calendar(page)

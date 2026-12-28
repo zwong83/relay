@@ -118,6 +118,12 @@ export function CalendarPanel({
   const [choosing, setChoosing] = useState(false)
   const [overlay, show] = useState<'invitations' | CalendarEvent>()
   const [draft, startEvent] = useState<NewEvent>()
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setNow(Date.now()), 60000 - (Date.now() % 60000))
+    return () => clearTimeout(timer)
+  }, [now])
+  const today = addDays(new Date(now), 0)
   const person = contacts.find((contact) => contact.handle === peer)
   const query = search.trim().toLowerCase().replace(/^@/, '')
   const matches = contacts.filter((contact) =>
@@ -126,6 +132,7 @@ export function CalendarPanel({
   const view = peer ? 'Day' : mode
   const days = visibleDays(date, view)
   const last = days[days.length - 1]
+  const viewEnd = view === 'Month' ? new Date(date.getFullYear(), date.getMonth() + 1, 0) : last
   const ownPath =
     'calendar?' +
     new URLSearchParams({ from: dateKey(days[0]), to: dateKey(addDays(last, 1)), zone })
@@ -202,8 +209,9 @@ export function CalendarPanel({
             <button
               className="primary"
               aria-label="New event"
-              title="New event"
-              onClick={() => startEvent({ date })}
+              title={viewEnd < today ? 'Choose today or a later date.' : 'New event'}
+              disabled={viewEnd < today}
+              onClick={() => startEvent({ date: date < today ? today : date })}
             >
               <Plus />
               <span>New event</span>
@@ -296,6 +304,7 @@ export function CalendarPanel({
                 </div>
               ) : view === 'Month' ? (
                 <MonthGrid
+                  today={today}
                   days={days}
                   date={date}
                   events={data.events ?? []}
@@ -305,6 +314,7 @@ export function CalendarPanel({
                 />
               ) : (
                 <CalendarTimeline
+                  now={now}
                   days={days}
                   date={date}
                   events={data.events ?? []}
@@ -333,6 +343,7 @@ export function CalendarPanel({
       </dialog>
       {draft ? (
         <EventEditor
+          today={dateKey(today)}
           self={self}
           contacts={contacts}
           initialGuest={person}
@@ -371,6 +382,7 @@ function eventsOnDay(events: CalendarEvent[], day: Date) {
 }
 
 function MonthGrid({
+  today,
   days,
   date,
   events,
@@ -378,6 +390,7 @@ function MonthGrid({
   openEvent,
   create,
 }: {
+  today: Date
   days: Date[]
   date: Date
   events: CalendarEvent[]
@@ -386,7 +399,6 @@ function MonthGrid({
   create: (day: Date) => void
 }) {
   const [agenda, setAgenda] = useState<Date>()
-  const today = dateKey(new Date())
   return (
     <>
       <div className="cal-grid cal-month">
@@ -401,7 +413,7 @@ function MonthGrid({
               <button
                 className="cal-date"
                 aria-label={fullDate.format(day)}
-                aria-current={key === today ? 'date' : undefined}
+                aria-current={key === dateKey(today) ? 'date' : undefined}
                 onClick={() => (items.length ? setAgenda(day) : openDay(day))}
               >
                 <small>{weekday.format(day)}</small>
@@ -424,6 +436,7 @@ function MonthGrid({
       {agenda && (
         <DayAgenda
           day={agenda}
+          past={agenda < today}
           events={eventsOnDay(events, agenda)}
           close={() => setAgenda(undefined)}
           openEvent={openEvent}
@@ -440,6 +453,7 @@ function MonthGrid({
 
 function DayAgenda({
   day,
+  past,
   events,
   close,
   openEvent,
@@ -447,6 +461,7 @@ function DayAgenda({
   create,
 }: {
   day: Date
+  past: boolean
   events: CalendarEvent[]
   close: () => void
   openEvent: (event: CalendarEvent) => void
@@ -492,7 +507,7 @@ function DayAgenda({
           <Clock3 />
           View timeline
         </button>
-        <button className="primary" onClick={create}>
+        <button className="primary" disabled={past} onClick={create}>
           <Plus />
           New event
         </button>

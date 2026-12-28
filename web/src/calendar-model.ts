@@ -19,6 +19,7 @@ export type CalendarEvent = {
 
 export type EventDraft = Omit<CalendarEvent, 'id' | 'organizer' | 'participants'> & {
   participants: string[]
+  zone: string
 }
 
 export const zone = Intl.DateTimeFormat().resolvedOptions().timeZone

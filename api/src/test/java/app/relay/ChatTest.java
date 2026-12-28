@@ -15,6 +15,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.mail.*;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest(
@@ -25,6 +27,7 @@ import org.springframework.test.web.servlet.MockMvc;
       "relay.password-denylist="
     })
 @AutoConfigureMockMvc
+@RecordApplicationEvents
 class ChatTest {
   @Autowired MockMvc mvc;
   @Autowired ObjectMapper json;
@@ -102,13 +105,95 @@ class ChatTest {
     return Map.of("body", body, "requestId", UUID.randomUUID().toString());
   }
 
+  String publicRoom() throws Exception {
+    return postAs(A, "groups", Map.of("title", "Team", "visibility", "public")).get("id").asText();
+  }
+
+  String joinPath(String room) throws Exception {
+    return "groups/access/" + postAs(A, "groups/" + room + "/share", Map.of()).get("key").asText();
+  }
+
+  @Test
+  void groupMuteIsPrivateAndEndsWithMembership(@Autowired ApplicationEvents events)
+      throws Exception {
+    String room = publicRoom(), join = joinPath(room), path = "threads/" + room + "/mute";
+    postAs(B, join, Map.of());
+    var mute = Map.of("muted", true);
+    events.clear();
+    postAs(B, path, mute);
+    postAs(B, path, mute);
+    assertSingleUpdate(events, B);
+    postAs(A, "threads/" + room + "/messages", message("@all Coffee?"));
+    var ben = api(B, "inbox", null, 200).at("/threads/0");
+    assertTrue(ben.at("/muted").asBoolean());
+    assertTrue(ben.at("/messages/0/mentions/0/you").asBoolean());
+    var owner = api(A, "inbox", null, 200).at("/threads/0");
+    assertFalse(owner.at("/muted").asBoolean(true));
+    assertFalse(owner.get("members").toString().contains("muted"));
+    api(C, path, mute, 409);
+    api(B, path, Map.of(), 409);
+    postAs(B, path, Map.of("muted", false));
+    assertFalse(api(B, "inbox", null, 200).at("/threads/0/muted").asBoolean(true));
+    postAs(B, path, mute);
+    postAs(A, "groups/" + room + "/remove", Map.of("target", B));
+    api(B, path, mute, 409);
+    postAs(B, join, Map.of());
+    assertFalse(api(B, "inbox", null, 200).at("/threads/0/muted").asBoolean(true));
+    connect();
+    api(B, "threads/alf/mute", mute, 409);
+  }
+
+  @Test
+  void groupReceiptsCountEligibleReadersWithoutExposingTheirIdentities(
+      @Autowired ApplicationEvents events) throws Exception {
+    String room = publicRoom(), join = joinPath(room), thread = "threads/" + room;
+    String path = thread + "/messages";
+    postAs(B, join, Map.of());
+    long first = postAs(A, path, message("Before Cam joined")).asLong();
+    postAs(C, join, Map.of());
+    long second = postAs(A, path, message("Everyone")).asLong();
+    var posts = api(A, "inbox", null, 200).at("/threads/0/messages");
+    assertReceipt(posts.get(0), 0, 1);
+    assertReceipt(posts.get(1), 0, 2);
+    events.clear();
+    postAs(B, thread + "/read/" + second, Map.of());
+    postAs(B, thread + "/read/" + first, Map.of());
+    assertSingleUpdate(events, A, B, C);
+    var earlier = api(A, thread + "?before=" + second, null, 200);
+    assertReceipt(earlier.get(0), 1, 0);
+    postAs(A, path + "/" + second + "/action", Map.of("action", "pin"));
+    assertReceipt(api(A, "inbox", null, 200).at("/threads/0/pinnedMessages/0"), 1, 1);
+    postAs(C, thread + "/read/" + second, Map.of());
+    var lookup = postAs(B, path + "/lookup", Map.of("ids", List.of(second)));
+    assertReceipt(lookup.get(0), 2, 0);
+    postAs(A, "groups/" + room + "/remove", Map.of("target", B));
+    postAs(B, join, Map.of());
+    posts = api(A, "inbox", null, 200).at("/threads/0/messages");
+    assertReceipt(posts.get(0), 0, 0);
+    assertReceipt(posts.get(1), 1, 0);
+    postAs(A, path + "/" + second + "/action", Map.of("action", "recall"));
+    assertTrue(api(A, "inbox", null, 200).at("/threads/0/messages/1/receipt").isNull());
+    connect();
+    long direct = postAs(A, "threads/ben/messages", message("Direct")).asLong();
+    var dm = postAs(B, "threads/alf/messages/lookup", Map.of("ids", List.of(direct)));
+    assertTrue(dm.at("/0/receipt").isNull());
+  }
+
+  void assertReceipt(JsonNode message, int read, int unread) {
+    assertEquals(json.valueToTree(Map.of("read", read, "unread", unread)), message.path("receipt"));
+  }
+
+  void assertSingleUpdate(ApplicationEvents events, String... recipients) {
+    var updates = events.stream(LiveUpdates.Changed.class).toList();
+    assertEquals(1, updates.size());
+    assertEquals(Set.of(recipients), Set.of(updates.getFirst().handles()));
+  }
+
   @Test
   void groupMentionsFollowMembershipAndUnreadState() throws Exception {
-    String room =
-        postAs(A, "groups", Map.of("title", "Team", "visibility", "public")).get("id").asText();
+    String room = publicRoom();
     String path = "threads/" + room + "/messages";
-    String join =
-        "groups/access/" + postAs(A, "groups/" + room + "/share", Map.of()).get("key").asText();
+    String join = joinPath(room);
     postAs(A, path, message("@all @ben"));
     assertEquals(0, api(A, "inbox", null, 200).at("/threads/0/messages/0/mentions").size());
     postAs(B, join, Map.of());
@@ -144,6 +229,38 @@ class ChatTest {
     postAs(C, join, Map.of());
     postAs(B, path + "/" + all + "/action", Map.of("action", "edit", "body", "@all Updated"));
     assertFalse(api(C, "inbox", null, 200).at("/threads/0/unreadMention").asBoolean());
+  }
+
+  @Test
+  void statusIsVisibleOnlyToContactsAndFellowMembers(@Autowired ApplicationEvents events)
+      throws Exception {
+    String status = "📚 Reading";
+    postAs(A, "account/status", Map.of("status", "  " + status + "  "));
+    assertEquals(status, api(A, "inbox", null, 200).at("/self/status").asText());
+    assertFalse(api(B, "contacts?handle=alf", null, 200).has("status"));
+    postAs(A, "contacts/ben/request", Map.of());
+    assertFalse(api(B, "inbox", null, 200).toString().contains(status));
+    postAs(B, "contacts/alf/accept", Map.of());
+    assertEquals(status, api(B, "inbox", null, 200).at("/threads/0/status").asText());
+    String room = publicRoom();
+    postAs(C, joinPath(room), Map.of());
+    assertEquals(status, api(C, "inbox", null, 200).at("/threads/0/members/0/status").asText());
+    events.clear();
+    postAs(A, "account/status", Map.of("status", "Busy"));
+    assertSingleUpdate(events, A, B, C);
+    postAs(A, "threads/ben/messages", message("Keep the direct chat"));
+    postAs(B, "contacts/alf/remove", Map.of());
+    assertFalse(api(B, "inbox", null, 200).toString().contains("Busy"));
+    events.clear();
+    postAs(A, "account/status", Map.of("status", "💡".repeat(60)));
+    assertSingleUpdate(events, A, C);
+    for (String invalid : List.of("💡".repeat(61), "hi\nthere", "a\tb", "a\u2028b"))
+      api(A, "account/status", Map.of("status", invalid), 409);
+    api(A, "account/status", Map.of(), 409);
+    api("no-session", "account/status", Map.of("status", "here"), 401);
+    assertEquals("💡".repeat(60), api(A, "inbox", null, 200).at("/self/status").asText());
+    postAs(A, "account/status", Map.of("status", ""));
+    assertEquals("", api(C, "inbox", null, 200).at("/threads/0/members/0/status").asText());
   }
 
   @Test

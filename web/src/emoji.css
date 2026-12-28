@@ -10,6 +10,36 @@
   overflow-wrap: anywhere;
   box-shadow: inset 0 0 0 1px #0001;
 }
+.received-emoji {
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto;
+  align-items: center;
+  max-width: 100%;
+  gap: 6px;
+}
+.save-emoji {
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1;
+  min-width: 34px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--wash);
+  color: var(--accent);
+}
+.save-emoji:hover:not(:disabled),
+.save-emoji:disabled[aria-busy='false'] {
+  background: var(--bubble);
+  color: var(--on-primary);
+  opacity: 1;
+}
+.save-emoji-error {
+  grid-column: 1 / -1;
+  flex-basis: 100%;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
 .emoji-picker {
   position: fixed;
   z-index: 40;

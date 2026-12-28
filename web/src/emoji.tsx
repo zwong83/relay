@@ -1,4 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Palette, Plus, Smile, Sticker, X } from 'lucide-react'
 import { call } from './api'
@@ -44,6 +55,80 @@ export function WordEmoji({ emoji, color }: Badge) {
     >
       {emoji}
     </span>
+  )
+}
+
+const Library = createContext<{
+  saved: ReadonlySet<string>
+  remember: (badges: Badge[]) => void
+  load: () => void
+} | null>(null)
+
+export function EmojiLibrary({ children }: { children: ReactNode }) {
+  const [saved, setSaved] = useState(new Set<string>())
+  const loaded = useRef(false)
+  const remember = useCallback((badges: Badge[]) => {
+    setSaved((previous) => {
+      const next = new Set(previous)
+      for (const { emoji, color } of badges) next.add(emoji + color)
+      return next
+    })
+  }, [])
+  const load = useCallback(() => {
+    if (loaded.current) return
+    loaded.current = true
+    // A failed lookup still allows idempotent saves and a fresh lookup in the picker.
+    call<Badge[]>('emoji')
+      .then(remember)
+      .catch(() => {
+        loaded.current = false
+      })
+  }, [remember])
+  const value = useMemo(() => ({ saved, remember, load }), [saved, remember, load])
+  return <Library.Provider value={value}>{children}</Library.Provider>
+}
+
+export function SaveEmoji({ emoji, color }: Badge) {
+  const library = useContext(Library)!
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(library.load, [library.load])
+  const saved = library.saved.has(emoji + color)
+  const label = saved ? 'Saved emoji ' : saving ? 'Saving emoji ' : 'Save emoji '
+
+  async function save() {
+    setSaving(true)
+    setError('')
+    try {
+      await call('emoji', { emoji, color })
+      library.remember([{ emoji, color }])
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <>
+      <button
+        className="save-emoji"
+        type="button"
+        title={saved ? 'Saved to custom emoji' : 'Add to custom emoji'}
+        aria-label={label + emoji}
+        aria-live="polite"
+        aria-busy={saving}
+        disabled={saving || saved}
+        onClick={save}
+      >
+        {saved ? <Check /> : <Plus />}
+      </button>
+      {error && !saved && (
+        <small role="alert" className="save-emoji-error">
+          {error}
+        </small>
+      )}
+    </>
   )
 }
 
@@ -148,13 +233,17 @@ function CreateEmoji({ save, cancel }: { save: (badge: Badge) => void; cancel: (
 }
 
 function CustomEmoji({ mode, pick }: { mode: PickerProps['mode']; pick: (value: Badge) => void }) {
+  const library = useContext(Library)
   const [badges, setBadges] = useState<Badge[]>()
   const [view, setView] = useState<'library' | 'create' | 'saved' | 'cancelled'>('library')
   const [error, setError] = useState('')
   function load() {
     setError('')
     call<Badge[]>('emoji')
-      .then(setBadges)
+      .then((badges) => {
+        setBadges(badges)
+        library?.remember(badges)
+      })
       .catch((e) => setError(e.message))
   }
   useEffect(load, [])
@@ -172,6 +261,7 @@ function CustomEmoji({ mode, pick }: { mode: PickerProps['mode']; pick: (value: 
     return (
       <CreateEmoji
         save={(badge) => {
+          library?.remember([badge])
           setBadges([
             badge,
             ...badges.filter((b) => b.emoji !== badge.emoji || b.color !== badge.color),

@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import {
   Ban,
+  Bell,
+  BellOff,
   Check,
   ChevronDown,
   ArrowUpRight,
@@ -41,7 +43,8 @@ import './floating.css'
 import './messages.css'
 import './groups.css'
 import { GroupDetails } from './group-details'
-import { WordEmoji } from './emoji'
+import { EmojiLibrary, SaveEmoji, WordEmoji } from './emoji'
+import { UserStatus } from './status'
 import { MessageInput } from './mentions'
 import { EmojiButton, ReactionBar, ReactionNames, type Emoji } from './reactions'
 import { GroupAccess, groupKey, Visibility, visibilityLabel } from './group-access'
@@ -80,6 +83,11 @@ const day = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year
 const date = (time: number) =>
   day.format(time) === day.format(Date.now()) ? 'Today' : day.format(time)
 const tail = (t: Thread) => t.messages.at(-1)
+function previewMessage(thread: Thread) {
+  const last = tail(thread)
+  // unreadMention may refer to an earlier message in the same group.
+  return !thread.muted || last?.mentions?.some((mention) => mention.you) ? last : undefined
+}
 
 function CreateMenu({ choose }: { choose: (action: 'Add contact' | 'New group') => void }) {
   const id = useId()
@@ -179,7 +187,8 @@ function ConversationAvatar({
   const [position, setPosition] = useState<{ left: number; top: number; incoming?: number } | null>(
     null,
   )
-  const last = tail(thread)
+  const last = previewMessage(thread)
+  const emptyPreview = thread.muted ? 'Muted · Mentions only' : undefined
   // A hover preview belongs to the avatar's previous position in the stack.
   useLayoutEffect(() => setPosition(null), [index, expanded])
   useEffect(() => {
@@ -255,6 +264,7 @@ function ConversationAvatar({
           thread.title +
           (thread.unread ? ', ' + thread.unread + ' unread messages' : '') +
           (thread.unreadMention ? ', mentioned you' : '') +
+          (thread.muted ? ', muted' : '') +
           (thread.pinnedAt ? ', pinned' : '')
         }
         aria-current={selected ? 'true' : undefined}
@@ -266,6 +276,11 @@ function ConversationAvatar({
       >
         <span className="avatar-ring">
           <Avatar name={thread.title} image={thread.avatar} group={!!thread.members} />
+          {thread.muted && (
+            <span className="mute-marker" aria-hidden="true">
+              <BellOff />
+            </span>
+          )}
           {!!thread.pinnedAt && (
             <span className="pin-marker" aria-hidden="true">
               <Pin />
@@ -280,12 +295,15 @@ function ConversationAvatar({
         {expanded && (
           <>
             <span className="avatar-name">
-              {thread.title}
+              <span className="contact-name">
+                <span>{thread.title}</span>
+                <UserStatus status={thread.status} />
+              </span>
               <small>
                 {last
                   ? (last.author === me ? 'You: ' : thread.members ? last.name + ': ' : '') +
                     previewText(messageText(last))
-                  : 'No messages yet'}
+                  : (emptyPreview ?? 'No messages yet')}
               </small>
             </span>
             {last && (
@@ -323,6 +341,11 @@ function ConversationAvatar({
           >
             <strong>
               {last.name}
+              <UserStatus
+                status={
+                  thread.members?.find((m) => m.handle === last.author)?.status ?? thread.status
+                }
+              />
               {thread.members ? ' · ' + thread.title : ''}
             </strong>
             <p>{previewText(messageText(last))}</p>
@@ -336,7 +359,10 @@ function ConversationAvatar({
             <div className="preview-heading">
               <Avatar name={thread.title} image={thread.avatar} group={!!thread.members} />
               <div>
-                <strong>{thread.title}</strong>
+                <strong>
+                  {thread.title}
+                  <UserStatus status={thread.status} />
+                </strong>
                 <small>{thread.members ? visibilityLabel(thread) : '@' + thread.peer}</small>
               </div>
               {thread.unread > 0 && <span className="preview-unread">{thread.unread} unread</span>}
@@ -351,10 +377,9 @@ function ConversationAvatar({
                   <strong>{last.author === me ? 'You' : last.name.split(' ')[0]}</strong> ·{' '}
                   {previewText(messageText(last))}
                 </>
-              ) : thread.closed ? (
-                'This conversation is archived.'
               ) : (
-                'No messages yet. Say hello.'
+                (emptyPreview ??
+                (thread.closed ? 'This conversation is archived.' : 'No messages yet. Say hello.'))
               )}
             </p>
             <div className="preview-footer">
@@ -417,6 +442,7 @@ function Conversation({
   me,
   portraits,
   togglePin,
+  toggleMute,
   calls,
   refresh,
   details,
@@ -426,11 +452,13 @@ function Conversation({
   me: string
   portraits: ReadonlyMap<string, string | undefined>
   togglePin: () => Promise<void>
+  toggleMute: () => Promise<void>
   calls: ReturnType<typeof useCalls>
   refresh: () => void
   details: () => void
 }) {
   const { peer, messages, state } = thread
+  const statuses = new Map(thread.members?.map((member) => [member.handle, member.status]))
   const key = 'relay.draft.' + JSON.stringify([me, peer, thread.period_id])
   const [history, extend] = useState<Message[]>([])
   const historyIds = useRef<number[]>([])
@@ -500,6 +528,8 @@ function Conversation({
   const [busy, setBusy] = useState(false)
   const [sharing, setSharing] = useState(false)
   const [pinning, setPinning] = useState(false)
+  const [muting, setMuting] = useState(false)
+  const muteLabel = thread.muted ? 'Unmute group' : 'Mute group'
   const pinLabel = thread.pinnedAt ? 'Unpin conversation' : 'Pin conversation'
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -836,7 +866,10 @@ function Conversation({
           onClick={details}
           aria-label={'View details for ' + thread.title}
         >
-          <strong>{thread.title}</strong>
+          <strong className="contact-name">
+            <span>{thread.title}</span>
+            <UserStatus status={thread.status} />
+          </strong>
           <small>
             {thread.members
               ? thread.members.length +
@@ -849,6 +882,24 @@ function Conversation({
           </small>
         </button>
         {calls.buttons(thread)}
+        {thread.members && state === 'connected' && (
+          <button
+            title={muteLabel}
+            aria-label={muteLabel}
+            className={thread.muted ? 'mute active' : 'mute'}
+            disabled={muting}
+            onClick={async () => {
+              setMuting(true)
+              try {
+                await toggleMute()
+              } finally {
+                setMuting(false)
+              }
+            }}
+          >
+            {thread.muted ? <BellOff /> : <Bell />}
+          </button>
+        )}
         <button
           title={pinLabel}
           aria-label={pinLabel}
@@ -916,7 +967,9 @@ function Conversation({
           {pinnedPreview.emojiColor ? (
             <WordEmoji emoji={pinnedPreview.body} color={pinnedPreview.emojiColor} />
           ) : (
-            pinnedPreview.body && <MessageBody body={pinnedPreview.body} mentions={pinnedPreview.mentions} />
+            pinnedPreview.body && (
+              <MessageBody body={pinnedPreview.body} mentions={pinnedPreview.mentions} />
+            )
           )}
           <MessageAttachments message={pinnedPreview} peer={peer} fail={setError} />
           <button
@@ -999,7 +1052,10 @@ function Conversation({
               <span className="eyebrow">
                 {thread.members ? 'Your shared space' : 'Just the two of you'}
               </span>
-              <h2>{thread.title}</h2>
+              <h2>
+                {thread.title}
+                <UserStatus status={thread.status} />
+              </h2>
               <p>No messages yet. Send a message to get started.</p>
             </div>
           )
@@ -1043,11 +1099,16 @@ function Conversation({
                   <div className="message-content">
                     {!group && thread.members && (
                       <div className="author">
-                        <strong>{mine ? 'You' : m.name}</strong>
+                        <strong>
+                          {mine ? 'You' : m.name}
+                          <UserStatus status={statuses.get(m.author)} />
+                        </strong>
                         <small>{clock.format(m.time)}</small>
                       </div>
                     )}
-                    {m.forwarded && !m.recalled && <small className="message-meta">Forwarded</small>}
+                    {m.forwarded && !m.recalled && (
+                      <small className="message-meta">Forwarded</small>
+                    )}
                     {m.reply && (
                       <blockquote className="message-quote">
                         <strong>{m.reply.name}</strong>
@@ -1060,7 +1121,12 @@ function Conversation({
                       <div className="message-recalled">Message recalled</div>
                     ) : (
                       <>
-                        {m.emojiColor ? (
+                        {m.emojiColor && !mine ? (
+                          <div className="received-emoji">
+                            <WordEmoji emoji={m.body} color={m.emojiColor} />
+                            <SaveEmoji emoji={m.body} color={m.emojiColor} />
+                          </div>
+                        ) : m.emojiColor ? (
                           <WordEmoji emoji={m.body} color={m.emojiColor} />
                         ) : (
                           m.body && <MessageBody body={m.body} mentions={m.mentions} />
@@ -1097,6 +1163,13 @@ function Conversation({
                     />
                   </div>
                 </div>
+                {thread.members && !m.recalled && m.receipt && (
+                  <small className="message-receipt">
+                    {m.receipt.unread === 0
+                      ? 'All read'
+                      : m.receipt.read + ' read · ' + m.receipt.unread + ' unread'}
+                  </small>
+                )}
                 {!m.recalled && !!m.reactions?.length && (
                   <ReactionBar
                     reactions={m.reactions}
@@ -1478,7 +1551,7 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
     const latest = new Map(before.map((t) => [t.peer, tail(t)?.id ?? 0]))
     let incoming: typeof arrival
     for (const t of threads) {
-      const m = tail(t)
+      const m = previewMessage(t)
       if (
         t.peer !== current?.peer &&
         t.state === 'connected' &&
@@ -1537,7 +1610,7 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
       void refresh()
     }
   }
-  function row(p: string, title: string, state: Thread['state'], avatar?: string) {
+  function row(p: string, title: string, state: Thread['state'], avatar?: string, status?: string) {
     const action = (verb: string, label: string, icon?: ReactNode) => (
       <button
         onClick={() => {
@@ -1564,6 +1637,7 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
         <Avatar name={title} image={avatar} />
         <span>
           {title}
+          <UserStatus status={status} />
           <small>{!p.startsWith('~') && '@' + p}</small>
         </span>
         {state === 'sent' && action('cancel', 'Cancel request')}
@@ -1592,7 +1666,7 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
       </div>
     )
   }
-  const person = (t: Thread) => row(t.peer, t.title, t.state, t.avatar)
+  const person = (t: Thread) => row(t.peer, t.title, t.state, t.avatar, t.status)
   const avatar = (t: Thread, index: number) => (
     <ConversationAvatar
       key={t.peer}
@@ -1602,7 +1676,7 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
       selected={current?.peer === t.peer}
       arrival={
         arrival?.peer === t.peer &&
-        arrival.id === tail(t)?.id &&
+        arrival.id === previewMessage(t)?.id &&
         t.unread &&
         t.peer !== current?.peer
           ? arrival.id
@@ -1773,6 +1847,9 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
           togglePin={() =>
             run('threads/' + current.peer + '/pin', undefined, { pinned: !current.pinnedAt })
           }
+          toggleMute={() =>
+            run('threads/' + current.peer + '/mute', undefined, { muted: !current.muted })
+          }
           refresh={refresh}
           details={() => modal('Conversation details')}
         />
@@ -1860,7 +1937,10 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
               <div className="account-summary">
                 <Avatar name={self.display_name} image={self.avatar} />
                 <div>
-                  <strong>{self.display_name}</strong>
+                  <strong>
+                    {self.display_name}
+                    <UserStatus status={self.status} />
+                  </strong>
                   <p>@{me}</p>
                 </div>
               </div>
@@ -1946,7 +2026,8 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
               >
                 <Field name="handle" label="Exact username" />
               </Action>
-              {result && row(result.handle, result.display_name, result.state, result.avatar)}
+              {result &&
+                row(result.handle, result.display_name, result.state, result.avatar, result.status)}
             </>
           )}
           {panel === 'Requests' && (
@@ -2063,6 +2144,10 @@ function Root() {
         )}
       </>
     )
-  return <App key={inbox.self.handle} inbox={inbox} info={info} session={session} />
+  return (
+    <EmojiLibrary key={inbox.self.handle}>
+      <App inbox={inbox} info={info} session={session} />
+    </EmojiLibrary>
+  )
 }
 createRoot(document.getElementById('root')!).render(<Root />)

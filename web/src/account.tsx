@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { call, logout, when, cleanDrafts, type Self, type Info, type Device } from './api'
 import { Avatar, RelayMark } from './brand'
+import { StatusEditor, UserStatus } from './status'
 export type Data = Record<string, string>
 export function Action({
   label,
@@ -510,7 +511,7 @@ export function Settings({
   initialPage,
 }: {
   user: Self
-  refresh: () => void
+  refresh: () => Promise<void>
   initialPage: string
 }) {
   const [items, list] = useState<Device[]>([])
@@ -524,7 +525,10 @@ export function Settings({
       <div className="account-summary">
         <Avatar name={user.display_name} image={user.avatar} />
         <div>
-          <strong>{user.display_name}</strong>
+          <strong>
+            {user.display_name}
+            <UserStatus status={user.status} />
+          </strong>
           <p>@{user.handle}</p>
         </div>
         <span className="account-badge">Personal account</span>
@@ -538,6 +542,7 @@ export function Settings({
       </div>
       {page === 'Profile' && (
         <>
+          <StatusEditor status={user.status} refresh={refresh} />
           <Action
             label="Save profile"
             primary

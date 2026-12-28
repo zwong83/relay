@@ -13,6 +13,7 @@ create table if not exists accounts (
   deleted boolean not null default false,
   created bigint not null
 );
+alter table accounts add column if not exists status text not null default '';
 create table if not exists admissions(email varchar(254) primary key);
 create table if not exists proofs (
   token varchar(64) primary key, purpose text not null, email text not null,
@@ -52,6 +53,7 @@ create table if not exists participants (
   since_id bigint not null, ended bigint, period_id bigint generated always as identity primary key
 );
 alter table participants add column if not exists is_admin boolean not null default false;
+alter table participants add column if not exists muted boolean not null default false;
 create index if not exists room_members on participants(room,ended);
 create index if not exists active_rooms on participants(member_id,ended);
 create table if not exists invitations (

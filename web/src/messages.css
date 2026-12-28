@@ -1,3 +1,38 @@
+.conversation-heading .contact-name,
+.avatar-name .contact-name {
+  display: flex;
+  align-items: center;
+}
+button .contact-name > span {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.contact-name .user-status {
+  min-width: 0;
+  letter-spacing: normal;
+}
+.mute-marker {
+  position: absolute;
+  top: 0;
+  left: -2px;
+  display: grid;
+  place-items: center;
+  color: var(--dim);
+  background: var(--raised);
+  border: 2px solid var(--panel);
+  border-radius: 7px;
+  width: 21px;
+  height: 21px;
+}
+.mute-marker svg {
+  width: 12px;
+  height: 12px;
+}
+.conversation-header .mute.active {
+  color: var(--accent);
+  background: var(--wash);
+}
 .history article {
   display: block;
 }
@@ -29,6 +64,7 @@
   color: var(--accent);
   background: var(--wash);
 }
+.received-emoji > .word-emoji,
 .message-content > .word-emoji {
   font-size: 19px;
   padding: 0.43em 0.75em;
@@ -46,8 +82,35 @@
 .mine .reaction-bar {
   justify-content: flex-end;
 }
-.history article:not(.follow) .reaction-bar {
+.message-receipt {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--dim);
+}
+.mine .message-receipt {
+  text-align: end;
+}
+.history article:not(.follow) :is(.reaction-bar, .message-receipt) {
   padding-inline: 47px;
+}
+.reaction-item {
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto;
+  max-width: 100%;
+}
+.reaction-item .save-emoji {
+  aspect-ratio: auto;
+  min-width: 32px;
+  min-height: 32px;
+  border-radius: 0 14px 14px 0;
+}
+.reaction-item .save-emoji svg {
+  width: 16px;
+  height: 16px;
+}
+.reaction-chip:not(:only-child) {
+  border-radius: 14px 0 0 14px;
 }
 .reaction-chip {
   min-height: 32px;
@@ -334,12 +397,12 @@
   width: auto;
 }
 @media (max-width: 760px) {
-  .history article:not(.follow) .reaction-bar {
+  .history article:not(.follow) :is(.reaction-bar, .message-receipt) {
     padding-inline: 35px;
   }
 }
 @media (max-width: 600px) {
-  .history article:not(.follow) .reaction-bar {
+  .history article:not(.follow) :is(.reaction-bar, .message-receipt) {
     padding-inline: 33px;
   }
   .history .message-content {

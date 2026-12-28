@@ -285,6 +285,42 @@ class Identity {
     s.notifyUsers(me);
   }
 
+  @PostMapping("/account/status")
+  void status(@RequestBody Map<String, String> input) {
+    String me = s.me(), raw = input.get("status");
+    check(
+        raw != null
+            && raw.codePoints()
+                .noneMatch(c -> Character.isISOControl(c) || c == 0x2028 || c == 0x2029),
+        "Use a single line for your status.");
+    String status = raw.strip();
+    check(
+        status.codePointCount(0, status.length()) <= 60,
+        "Use at most 60 characters for your status.");
+    if (s.update("update accounts set status=? where handle=? and status<>?", status, me, status)
+        == 0) return;
+    var recipients =
+        s.strings(
+            """
+            select handle from accounts where handle=?
+            union
+            select case when a=? then b else a end from links
+            where state='connected' and (a=? or b=?)
+            union
+            select p.member_id from participants mine join participants p on p.room=mine.room
+            join rooms r on r.id=mine.room
+            where mine.member_id=? and mine.ended is null and p.ended is null
+              and (r.closed=0 or r.closed>?)
+            """,
+            me,
+            me,
+            me,
+            me,
+            me,
+            s.now() - 30 * DAY);
+    s.notifyUsers(recipients.toArray(String[]::new));
+  }
+
   @PostMapping("/account/picture")
   void picture(@RequestParam MultipartFile file) throws IOException {
     var me = s.me();

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import type { Message } from './api'
 import { ArrowUpRight, SquareCheckBig, X } from 'lucide-react'
 import { GroupCard, groupKey } from './group-access'
 
@@ -35,11 +36,27 @@ export function previewText(text: string) {
   return item ? item.key + ' · ' + (item.title || 'DevFlow issue') : text
 }
 
-export function MessageBody({ body }: { body: string }) {
+function highlight(body: string, mentions: Message['mentions']) {
+  if (!mentions?.length) return body
+  const parts: ReactNode[] = []
+  let cursor = 0
+  for (const { start, end, you } of mentions) {
+    parts.push(body.slice(cursor, start))
+    parts.push(
+      <mark key={start} className={you ? 'for-you' : undefined}>
+        {body.slice(start, end)}
+      </mark>,
+    )
+    cursor = end
+  }
+  return [...parts, body.slice(cursor)]
+}
+
+export function MessageBody({ body, mentions }: Pick<Message, 'body' | 'mentions'>) {
   const key = groupKey(body)
   if (key) return <GroupCard key={key} token={key} />
   const item = ticket(body)
-  if (!item) return <div className="body">{body}</div>
+  if (!item) return <div className="body">{highlight(body, mentions)}</div>
   return (
     <a className="ticket" href={item.href} target="_blank" rel="noopener noreferrer">
       <span>

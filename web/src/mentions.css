@@ -1,0 +1,112 @@
+.body mark {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  color: inherit;
+  font-weight: 650;
+  border-radius: 4px;
+}
+.theirs .body mark.for-you {
+  background: var(--bubble);
+  color: var(--on-primary);
+  padding-inline: 3px;
+}
+footer form:has(.mention-popup) {
+  position: relative;
+}
+.mention-popup {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  right: 0;
+  z-index: 21;
+  width: min(100%, 340px);
+  max-height: min(45dvh, 385px);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  box-shadow: 0 10px 30px var(--shade);
+}
+.mention-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 5px 9px;
+  min-height: 35px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--edge);
+}
+.mention-heading button {
+  padding: 7px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.mention-popup [role='listbox'] {
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin-top: 5px;
+}
+.mention-popup [role='option'] {
+  width: 100%;
+  padding: 7px 10px;
+  gap: 10px;
+  border-radius: 11px;
+  text-align: start;
+}
+.mention-popup [role='option'].active {
+  background: var(--wash);
+}
+.mention-popup .avatar,
+.mention-all {
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  flex: none;
+}
+.mention-popup .mention-all,
+.mention-popup .mention-check {
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: var(--bubble);
+  color: var(--on-primary);
+}
+.mention-label {
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+  min-width: 0;
+}
+.mention-label > * {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mention-label small,
+.mention-popup p {
+  color: var(--dim);
+  font-size: 12px;
+}
+.mention-label small {
+  margin: 0;
+}
+.mention-check {
+  margin-left: auto;
+  width: 19px;
+  height: 19px;
+  border-radius: 6px;
+}
+.mention-check:empty {
+  background: var(--raised);
+  border: 1px solid var(--dim);
+}
+.mention-check svg {
+  width: 14px;
+}
+.floating footer form .mention-popup .primary {
+  margin: 6px 0 0;
+  width: 100%;
+  font-size: 13px;
+}

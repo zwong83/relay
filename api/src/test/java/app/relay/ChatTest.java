@@ -103,6 +103,61 @@ class ChatTest {
   }
 
   @Test
+  void groupMentionsFollowMembershipAndUnreadState() throws Exception {
+    String room =
+        postAs(A, "groups", Map.of("title", "Team", "visibility", "public")).get("id").asText();
+    String path = "threads/" + room + "/messages";
+    String join =
+        "groups/access/" + postAs(A, "groups/" + room + "/share", Map.of()).get("key").asText();
+    postAs(A, path, message("@all @ben"));
+    assertEquals(0, api(A, "inbox", null, 200).at("/threads/0/messages/0/mentions").size());
+    postAs(B, join, Map.of());
+    postAs(C, join, Map.of());
+    var input = message("Hi 👋 @Ben, @ben! mail@cam.co @camx @alf");
+    long id = postAs(A, path, input).asLong();
+    assertEquals(id, postAs(A, path, input).asLong());
+    var ben = api(B, "inbox", null, 200).at("/threads/0");
+    assertTrue(ben.at("/unreadMention").asBoolean());
+    assertEquals(2, ben.at("/messages/0/mentions").size());
+    assertEquals(6, ben.at("/messages/0/mentions/0/start").asInt());
+    assertEquals(10, ben.at("/messages/0/mentions/0/end").asInt());
+    assertTrue(ben.at("/messages/0/mentions/0/you").asBoolean());
+    assertFalse(api(C, "inbox", null, 200).at("/threads/0/unreadMention").asBoolean());
+    postAs(A, path + "/" + id + "/action", Map.of("action", "edit", "body", "@cam @ben."));
+    assertTrue(api(C, "inbox", null, 200).at("/threads/0/unreadMention").asBoolean());
+    postAs(B, "threads/" + room + "/read/" + id, Map.of());
+    assertFalse(api(B, "inbox", null, 200).at("/threads/0/unreadMention").asBoolean());
+    postAs(A, path + "/" + id + "/action", Map.of("action", "recall"));
+    assertFalse(api(C, "inbox", null, 200).at("/threads/0/unreadMention").asBoolean());
+    long all = postAs(B, path, message("@all Lunch?")).asLong();
+    for (var member : List.of(A, C))
+      assertTrue(api(member, "inbox", null, 200).at("/threads/0/unreadMention").asBoolean());
+    assertFalse(api(B, "inbox", null, 200).at("/threads/0/unreadMention").asBoolean());
+    postAs(
+        A,
+        path + "/forward",
+        Map.of("ids", List.of(all), "peers", List.of(room), "requestId", UUID.randomUUID()));
+    assertFalse(api(B, "inbox", null, 200).at("/threads/0/unreadMention").asBoolean());
+    postAs(C, path + "/" + all + "/action", Map.of("action", "delete"));
+    assertFalse(api(C, "inbox", null, 200).at("/threads/0/unreadMention").asBoolean());
+    postAs(A, "groups/" + room + "/remove", Map.of("target", C));
+    postAs(C, join, Map.of());
+    postAs(B, path + "/" + all + "/action", Map.of("action", "edit", "body", "@all Updated"));
+    assertFalse(api(C, "inbox", null, 200).at("/threads/0/unreadMention").asBoolean());
+  }
+
+  @Test
+  void mentionsDistinguishDottedHandlesAndTheAllUsername() throws Exception {
+    assertEquals(
+        List.of(new Mentions.Span(0, 8, true), new Mentions.Span(10, 16, false)),
+        Mentions.spans(
+            "@lee.ann, @{all} @lee.other @lee@email", "lee.ann", Set.of("lee.ann", "all")));
+    connect();
+    postAs(A, "threads/ben/messages", message("@ben @all"));
+    assertEquals(0, api(B, "inbox", null, 200).at("/threads/0/messages/0/mentions").size());
+  }
+
+  @Test
   void reactionsGroupUsersAndToggleOnlyTheCurrentAccount() throws Exception {
     connect();
     s.update("update accounts set display_name='Ben Lee' where handle=?", B);

@@ -402,6 +402,103 @@ test('Connected peers share an issue, call, change media and hang up', async ({ 
   }
 })
 
+test('Group mentions support everyone, multiple members and an empty solo group', async ({
+  page: owner,
+  browser,
+  baseURL,
+}, testInfo) => {
+  const lin = await browser.newPage({ baseURL })
+  const amir = await browser.newPage({ baseURL })
+  try {
+    await join(owner, 'zoe')
+    await expect(owner.getByTitle('Account settings')).toBeVisible()
+    const group = await owner.request.post('/api/groups', {
+      headers,
+      data: { title: 'Book club', visibility: 'public' },
+    })
+    expect(group.ok()).toBeTruthy()
+    const { id } = await group.json()
+    const share = await owner.request.post('/api/groups/' + id + '/share', { headers, data: {} })
+    const { key } = await share.json()
+    await owner.reload()
+    const input = owner.getByRole('textbox', { name: 'Message', exact: true })
+    const list = owner.getByRole('listbox', { name: 'Group mentions' })
+    await input.fill('@')
+    await expect(list).toHaveCount(0)
+    await input.clear()
+    for (const [page, name] of [
+      [lin, 'lin.chen'],
+      [amir, 'amir'],
+    ] as const) {
+      await join(page, name)
+      await expect(page.getByTitle('Account settings')).toBeVisible()
+      const joined = await page.request.post('/api/groups/access/' + key, { headers, data: {} })
+      expect(joined.ok()).toBeTruthy()
+      await page.reload()
+    }
+    await owner.reload()
+    await input.fill('hi@work')
+    await expect(list).toHaveCount(0)
+    await input.fill('Hi everyone')
+    await input.press('Home')
+    await owner.getByRole('button', { name: 'Mention members' }).click()
+    await input.press('ArrowDown')
+    await input.press('Enter')
+    await expect(input).toHaveValue('@amir Hi everyone')
+    await input.fill('Hey @')
+    await input.press('Escape')
+    await expect(list).toHaveCount(0)
+    await input.fill('@')
+    await input.press('Tab')
+    await expect(owner.getByRole('button', { name: 'Select multiple' })).toBeFocused()
+    await owner.keyboard.press('Enter')
+    await input.press('Enter')
+    await input.press('ArrowDown')
+    await input.press('Enter')
+    await input.press('Tab')
+    await expect(input).toHaveValue('@amir @lin.chen ')
+    await input.fill('Hello @')
+    await expect(list.getByRole('option')).toHaveCount(3)
+    await expect(list).not.toContainText('@zoe')
+    await owner.getByRole('button', { name: 'Select multiple' }).click()
+    await list.getByText('@lin.chen', { exact: true }).click()
+    await list.getByText('@amir', { exact: true }).click()
+    await owner.screenshot({ path: testInfo.outputPath('mentions.png') })
+    await owner.getByRole('button', { name: 'Mention 2 members' }).click()
+    await expect(input).toHaveValue('Hello @lin.chen @amir ')
+    await input.press('Enter')
+    await expect(lin.locator('article mark')).toHaveCount(2)
+    await expect(lin.locator('article mark.for-you')).toHaveText('@lin.chen')
+    await expect(amir.locator('article mark.for-you')).toHaveText('@amir')
+    await owner.setViewportSize({ width: 360, height: 740 })
+    await input.fill('@li')
+    await expect(list.getByRole('option')).toHaveCount(1)
+    await input.press('Enter')
+    await expect(input).toHaveValue('@lin.chen ')
+    await input.clear()
+    await owner.getByRole('button', { name: 'Mention members' }).click()
+    await expect(list).toBeVisible()
+    await owner.screenshot({ path: testInfo.outputPath('mentions-mobile.png') })
+    await list.getByText('@all', { exact: true }).click()
+    await expect(input).toHaveValue('@all ')
+    await input.pressSequentially('Tomorrow?')
+    await input.press('Enter')
+    for (const page of [lin, amir])
+      await expect(page.locator('article').last().locator('mark.for-you')).toHaveText('@all')
+    await lin.screenshot({ path: testInfo.outputPath('mentions-received.png') })
+    await lin.request.post('/api/groups', { headers, data: { title: 'Other chat' } })
+    await lin.locator('aside').getByRole('button', { name: 'Other chat', exact: true }).click()
+    await send(owner, 'Ping @lin.chen')
+    const groupButton = lin.locator('aside').getByRole('button', { name: /^Book club,/ })
+    await expect(groupButton.locator('.unread-dot')).toHaveText('@ 1')
+    await groupButton.click()
+    await expect(lin.locator('aside .unread-dot')).toHaveCount(0)
+  } finally {
+    await lin.close()
+    await amir.close()
+  }
+})
+
 test('Group photo, shared card, admin review and public link', async ({
   page: a,
   browser,

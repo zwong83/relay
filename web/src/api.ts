@@ -20,6 +20,7 @@ export type Reaction = {
 }
 export type Message = {
   id: number
+  mentions?: { start: number; end: number; you: boolean }[]
   name: string
   author: string
   requestId: string
@@ -41,6 +42,7 @@ export type Thread = {
   description: string
   avatar?: string
   unread: number
+  unreadMention?: boolean
   pinnedAt?: number
   members?: (Profile & { is_admin?: boolean })[]
   visibility?: 'private' | 'public'

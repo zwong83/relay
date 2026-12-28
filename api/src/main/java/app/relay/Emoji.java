@@ -70,6 +70,20 @@ class Emoji {
           badge.color);
   }
 
+  void remove(String me, Symbol input) {
+    var badge = input.badge();
+    s.lockPeople(me);
+    for (var row :
+        s.rows(
+            "select id,emoji,color from custom_emoji where owner_id=? and color=?",
+            me, badge.color)) {
+      if (badge.equals(read(row))) {
+        s.update("delete from custom_emoji where owner_id=? and id=?", me, row.get("id"));
+        return;
+      }
+    }
+  }
+
   // The caller locks the post through commit. Match decrypted values so we don't need a
   // searchable fingerprint of the small set of possible reactions.
   void toggle(long postId, String me, Symbol input) {

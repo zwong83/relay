@@ -529,6 +529,11 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
     emoji.save(s.me(), input);
   }
 
+  @PostMapping("/emoji/remove")
+  void removeEmoji(@RequestBody Emoji.Symbol input) {
+    emoji.remove(s.me(), input);
+  }
+
   @PostMapping("/threads/{peer}/messages/{id}/reactions")
   void react(@PathVariable String peer, @PathVariable long id, @RequestBody Emoji.Symbol input) {
     var me = s.me();

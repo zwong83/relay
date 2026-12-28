@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Palette, Plus, Smile, Sticker, X } from 'lucide-react'
+import { Check, Palette, Plus, Smile, Sticker, Trash2, Undo2, X } from 'lucide-react'
 import { call } from './api'
 import './emoji.css'
 
@@ -58,33 +58,50 @@ export function WordEmoji({ emoji, color }: Badge) {
   )
 }
 
+const badgeKey = ({ emoji, color }: Badge) => emoji + color.toLowerCase()
+
 const Library = createContext<{
+  badges?: Badge[]
   saved: ReadonlySet<string>
-  remember: (badges: Badge[]) => void
-  load: () => void
+  loadError: string
+  load: (refresh?: boolean) => void
+  change: (action: 'save' | 'remove', badge: Badge) => Promise<void>
 } | null>(null)
 
 export function EmojiLibrary({ children }: { children: ReactNode }) {
-  const [saved, setSaved] = useState(new Set<string>())
+  const [badges, setBadges] = useState<Badge[]>()
+  const [loadError, setLoadError] = useState('')
   const loaded = useRef(false)
-  const remember = useCallback((badges: Badge[]) => {
-    setSaved((previous) => {
-      const next = new Set(previous)
-      for (const { emoji, color } of badges) next.add(emoji + color)
-      return next
+  const revision = useRef(0)
+  const saved = useMemo(() => new Set(badges?.map(badgeKey)), [badges])
+  const load = useCallback((refresh = false) => {
+    if (loaded.current && !refresh) return
+    loaded.current = true
+    setLoadError('')
+    const request = ++revision.current
+    call<Badge[]>('emoji')
+      .then((items) => {
+        if (request === revision.current) setBadges(items)
+      })
+      .catch((err) => {
+        if (request !== revision.current) return
+        loaded.current = false
+        setLoadError(err.message)
+      })
+  }, [])
+  const change = useCallback(async (action: 'save' | 'remove', badge: Badge) => {
+    await call(action === 'save' ? 'emoji' : 'emoji/remove', badge)
+    // Ignore any older library snapshot that is still in flight.
+    revision.current++
+    setBadges((items = []) => {
+      const rest = items.filter((item) => badgeKey(item) !== badgeKey(badge))
+      return action === 'save' ? [badge, ...rest] : rest
     })
   }, [])
-  const load = useCallback(() => {
-    if (loaded.current) return
-    loaded.current = true
-    // A failed lookup still allows idempotent saves and a fresh lookup in the picker.
-    call<Badge[]>('emoji')
-      .then(remember)
-      .catch(() => {
-        loaded.current = false
-      })
-  }, [remember])
-  const value = useMemo(() => ({ saved, remember, load }), [saved, remember, load])
+  const value = useMemo(
+    () => ({ badges, saved, loadError, load, change }),
+    [badges, saved, loadError, load, change],
+  )
   return <Library.Provider value={value}>{children}</Library.Provider>
 }
 
@@ -93,15 +110,14 @@ export function SaveEmoji({ emoji, color }: Badge) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   useEffect(library.load, [library.load])
-  const saved = library.saved.has(emoji + color)
+  const saved = library.saved.has(badgeKey({ emoji, color }))
   const label = saved ? 'Saved emoji ' : saving ? 'Saving emoji ' : 'Save emoji '
 
   async function save() {
     setSaving(true)
     setError('')
     try {
-      await call('emoji', { emoji, color })
-      library.remember([{ emoji, color }])
+      await library.change('save', { emoji, color })
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -141,7 +157,8 @@ const colors = {
   Gold: '#ffd166',
 }
 
-function CreateEmoji({ save, cancel }: { save: (badge: Badge) => void; cancel: () => void }) {
+function CreateEmoji({ save, cancel }: { save: () => void; cancel: () => void }) {
+  const { change } = useContext(Library)!
   const [text, setText] = useState('')
   const [color, setColor] = useState(colors.Mint)
   const [error, setError] = useState('')
@@ -157,8 +174,8 @@ function CreateEmoji({ save, cancel }: { save: (badge: Badge) => void; cancel: (
     setBusy(true)
     setError('')
     try {
-      await call('emoji', { emoji, color })
-      save({ emoji, color })
+      await change('save', { emoji, color })
+      save()
     } catch (e) {
       setError((e as Error).message)
       setBusy(false)
@@ -233,67 +250,104 @@ function CreateEmoji({ save, cancel }: { save: (badge: Badge) => void; cancel: (
 }
 
 function CustomEmoji({ mode, pick }: { mode: PickerProps['mode']; pick: (value: Badge) => void }) {
-  const library = useContext(Library)
-  const [badges, setBadges] = useState<Badge[]>()
+  const { badges, load, loadError, change } = useContext(Library)!
   const [view, setView] = useState<'library' | 'create' | 'saved' | 'cancelled'>('library')
+  const [removed, setRemoved] = useState<Badge>()
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  function load() {
+  const undoButton = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => load(true), [load])
+  useLayoutEffect(() => {
+    if (removed) undoButton.current?.focus()
+  }, [removed])
+
+  async function update(action: 'save' | 'remove', badge: Badge) {
+    if (busy) return
     setError('')
-    call<Badge[]>('emoji')
-      .then((badges) => {
-        setBadges(badges)
-        library?.remember(badges)
-      })
-      .catch((e) => setError(e.message))
+    setBusy(true)
+    try {
+      await change(action, badge)
+      setRemoved(action === 'remove' ? badge : undefined)
+      setView(action === 'remove' ? 'library' : 'saved')
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
   }
-  useEffect(load, [])
-  if (error)
+
+  if (loadError)
     return (
       <>
-        <p role="alert">{error}</p>
-        <button type="button" onClick={load}>
+        <p role="alert">{loadError}</p>
+        <button type="button" onClick={() => load(true)}>
           Retry
         </button>
       </>
     )
   if (!badges) return <p role="status">Loading custom emoji…</p>
   if (view === 'create')
-    return (
-      <CreateEmoji
-        save={(badge) => {
-          library?.remember([badge])
-          setBadges([
-            badge,
-            ...badges.filter((b) => b.emoji !== badge.emoji || b.color !== badge.color),
-          ])
-          setView('saved')
-        }}
-        cancel={() => setView('cancelled')}
-      />
-    )
+    return <CreateEmoji save={() => setView('saved')} cancel={() => setView('cancelled')} />
+
   return (
     <>
       <p>{mode === 'react' ? 'Choose a word to react.' : 'Send a word as a separate message.'}</p>
-      <div className="emoji-library">
-        <button
-          type="button"
-          autoFocus={view === 'cancelled'}
-          className="emoji-new"
-          onClick={() => setView('create')}
-        >
-          <Plus /> Create emoji
-        </button>
-        {badges.map((badge, index) => (
+      <button
+        type="button"
+        autoFocus={view === 'cancelled'}
+        className="emoji-new"
+        disabled={busy}
+        onClick={() => {
+          setError('')
+          setRemoved(undefined)
+          setView('create')
+        }}
+      >
+        <Plus /> Create emoji
+      </button>
+      {error && <p role="alert">{error}</p>}
+      {removed && (
+        <div className="emoji-undo" role="status">
+          <span>
+            Removed <WordEmoji {...removed} />
+          </span>
           <button
-            key={badge.emoji + badge.color}
-            autoFocus={view === 'saved' && index === 0}
+            ref={undoButton}
             type="button"
-            onClick={() => pick(badge)}
+            disabled={busy}
+            onClick={() => update('save', removed)}
           >
-            <WordEmoji {...badge} />
+            <Undo2 /> Undo
           </button>
+        </div>
+      )}
+      <div className="emoji-library">
+        {badges.map((badge, index) => (
+          <div className="emoji-tile" key={badgeKey(badge)}>
+            <button
+              className="emoji-pick"
+              autoFocus={view === 'saved' && index === 0}
+              type="button"
+              disabled={busy}
+              onClick={() => pick(badge)}
+            >
+              <WordEmoji {...badge} />
+            </button>
+            <button
+              className="emoji-remove"
+              type="button"
+              title="Remove from my emoji"
+              aria-label={`Remove ${badge.emoji} from my emoji`}
+              aria-disabled={busy}
+              onClick={() => update('remove', badge)}
+            >
+              <Trash2 />
+            </button>
+          </div>
         ))}
       </div>
+      {!badges.length && <p>No saved emoji.</p>}
     </>
   )
 }

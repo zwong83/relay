@@ -200,6 +200,40 @@ test('Custom reactions can be saved independently on a narrow group chat', async
   await expect(save).toBeEnabled()
 })
 
+test('Removing a custom emoji can be retried and undone in the composer', async ({ page }) => {
+  await conversations(page)
+  const badge = { emoji: 'Wonderful moment', color: '#4876cb' }
+  await page.route('**/api/emoji', (route) =>
+    route.fulfill({ json: route.request().method() === 'GET' ? [badge] : {} }),
+  )
+  await page.route(
+    '**/api/emoji/remove',
+    (route) => route.fulfill({ status: 409, json: { error: 'Please retry.' } }),
+    { times: 1 },
+  )
+  await page.getByRole('button', { name: 'Insert emoji' }).click()
+  const picker = page.getByRole('dialog', { name: 'Choose emoji' })
+  await picker.getByRole('button', { name: 'Custom', exact: true }).click()
+  const pick = picker.getByRole('button', { name: badge.emoji, exact: true })
+  const remove = picker.getByRole('button', { name: 'Remove Wonderful moment from my emoji' })
+  await page.mouse.move(0, 0)
+  await expect(remove).toHaveCSS('opacity', '0')
+  await pick.focus()
+  await page.keyboard.press('Tab')
+  await expect(remove).toBeFocused()
+  await expect(remove).toHaveCSS('opacity', '1')
+  await remove.press('Enter')
+  await expect(picker.getByRole('alert')).toHaveText('Please retry.')
+  await pick.hover()
+  await remove.click()
+  await expect(picker.getByText('No saved emoji.')).toBeVisible()
+  const undo = picker.getByRole('button', { name: 'Undo' })
+  await expect(undo).toBeFocused()
+  await undo.press('Enter')
+  await expect(remove).toBeEnabled()
+  await expect(pick).toBeFocused()
+})
+
 test('Large unread counts remain readable and expose the full count', async ({ page }) => {
   await conversations(page, 124)
   const avatar = page
@@ -398,6 +432,34 @@ test('Focus mode, group filter and account permissions', async ({ page }) => {
 
 test.describe('Touch preview', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+  test('Custom emoji grid offers removal without hover or picking the emoji', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 680 })
+    await conversations(page)
+    const badges = ['Hello', 'Nice work', 'Wonderful moment', 'Bravo'].map((emoji) => ({
+      emoji,
+      color: '#4876cb',
+    }))
+    await page.route('**/api/emoji', (route) => route.fulfill({ json: badges }))
+    await page.getByRole('button', { name: 'Insert emoji' }).tap()
+    const picker = page.getByRole('dialog', { name: 'Choose emoji' })
+    await picker.getByRole('button', { name: 'Custom', exact: true }).tap()
+    const tiles = picker.locator('.emoji-tile')
+    await expect(tiles).toHaveCount(4)
+    const positions = await tiles.evaluateAll((items) =>
+      items.map((item) => [item.getBoundingClientRect().x, item.getBoundingClientRect().y]),
+    )
+    expect(positions[0][1]).toBe(positions[1][1])
+    expect(positions[0][0]).toBe(positions[2][0])
+    expect(positions[2][1]).toBeGreaterThan(positions[0][1])
+    const remove = picker.getByRole('button', { name: 'Remove Wonderful moment from my emoji' })
+    await expect(remove).toHaveCSS('opacity', '1')
+    await remove.tap()
+    await expect(tiles).toHaveCount(3)
+    await expect(picker.getByRole('button', { name: 'Undo' })).toBeVisible()
+    await expect(
+      page.getByRole('button', { name: 'Remove custom emoji', exact: true }),
+    ).toHaveCount(0)
+  })
   test('Muted group touch preview hides ordinary messages', async ({ page }) => {
     const { team, refresh } = await groupChat(page)
     await page.getByRole('button', { name: 'Preview latest message from Book club' }).tap()

@@ -24,6 +24,7 @@ import org.springframework.test.web.servlet.MockMvc;
       "spring.datasource.url=jdbc:h2:mem:tests;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;LOCK_TIMEOUT=10000",
       "RELAY_CONTENT_KEY=${random.uuid}",
       "relay.events=",
+      "relay.holidays=2031-01-01,2031-01-03",
       "relay.password-denylist="
     })
 @AutoConfigureMockMvc
@@ -99,6 +100,208 @@ class ChatTest {
   void connect() throws Exception {
     postAs(A, "contacts/ben/request", Map.of());
     postAs(B, "contacts/alf/accept", Map.of());
+  }
+
+  static final long HOUR = 3_600_000L;
+  static final long JAN2 = java.time.Instant.parse("2031-01-02T00:00:00Z").toEpochMilli();
+  static final String JANUARY = "calendar?from=2031-01-01&to=2031-01-03&zone=UTC";
+
+  Map<String, Object> plan(String kind, long start, long end, String... guests) {
+    return new HashMap<>(
+        Map.of(
+            "kind",
+            kind,
+            "title",
+            "Planning",
+            "description",
+            "Private notes",
+            "location",
+            "Online",
+            "start",
+            start,
+            "end",
+            end,
+            "alertMinutes",
+            15,
+            "participants",
+            List.of(guests)));
+  }
+
+  @Test
+  void calendarStoresPersonalEventsAndLimitsTheirVisibility(@Autowired ApplicationEvents events)
+      throws Exception {
+    connect();
+    var activity = plan("activity", JAN2, JAN2 + HOUR);
+    api("stranger", "calendar/events", activity, 401);
+    events.clear();
+    String id = postAs(A, "calendar/events", activity).get("id").asText();
+    assertSingleUpdate(events, A);
+    postAs(A, "calendar/events", plan("leave", JAN2 - HOUR, JAN2 + HOUR));
+    postAs(A, "calendar/events", plan("holiday", JAN2 + Store.DAY, JAN2 + Store.DAY + HOUR));
+    var days = api(A, JANUARY, null, 200);
+    assertEquals(3, days.size());
+    assertEquals("holiday", days.at("/0/kind").asText());
+    assertEquals("", days.at("/0/organizer").asText());
+    assertEquals(JAN2, days.at("/0/end").asLong());
+    assertEquals("leave", days.at("/1/kind").asText());
+    assertEquals(id, days.at("/2/id").asText());
+    assertEquals("Private notes", days.at("/2/description").asText());
+    assertEquals(A, days.at("/2/organizer").asText());
+    assertEquals("accepted", days.at("/2/participants/0/response").asText());
+    assertEquals(1, api(B, JANUARY, null, 200).size());
+    assertEquals(2, api(A, "calendar?from=2031-01-02&to=2031-01-03&zone=UTC", null, 200).size());
+    for (String query :
+        List.of(
+            "from=invalid&to=2031-01-03&zone=UTC",
+            "from=2031-01-01&to=2031-03-05&zone=UTC",
+            "from=2031-01-02&to=2031-01-02&zone=UTC",
+            "from=2031-01-02&to=2031-01-03&zone=Moon")) api(A, "calendar?" + query, null, 409);
+    for (var invalid :
+        Map.of(
+                "kind",
+                "bogus",
+                "title",
+                " ",
+                "end",
+                JAN2,
+                "alertMinutes",
+                1441,
+                "participants",
+                List.of(B))
+            .entrySet()) {
+      var bad = new HashMap<>(activity);
+      bad.put(invalid.getKey(), invalid.getValue());
+      api(A, "calendar/events", bad, 409);
+    }
+    String cancel = "calendar/events/" + id + "/cancel";
+    api(B, cancel, Map.of(), 409);
+    postAs(A, cancel, Map.of());
+    assertEquals(2, api(A, JANUARY, null, 200).size());
+  }
+
+  @Test
+  void meetingInvitationsRequireContactsAndTrackEachDecision(@Autowired ApplicationEvents events)
+      throws Exception {
+    var meeting = plan("meeting", JAN2, JAN2 + HOUR, B, C);
+    connect();
+    api(A, "calendar/events", meeting, 409);
+    postAs(A, "contacts/cam/request", Map.of());
+    postAs(C, "contacts/alf/accept", Map.of());
+    for (String[] invalid : List.of(new String[] {B, B}, new String[] {A}, new String[] {"ghost"}))
+      api(A, "calendar/events", plan("meeting", JAN2, JAN2 + HOUR, invalid), 409);
+    events.clear();
+    String id = postAs(A, "calendar/events", meeting).get("id").asText();
+    assertSingleUpdate(events, A, B, C);
+    var invites = api(B, "calendar/invitations", null, 200);
+    assertEquals(id, invites.at("/0/id").asText());
+    assertEquals("Online", invites.at("/0/location").asText());
+    assertEquals(3, invites.at("/0/participants").size());
+    assertEquals(A, invites.at("/0/participants/0/display_name").asText());
+    assertEquals("pending", invites.at("/0/participants/1/response").asText());
+    assertEquals(1, api(B, JANUARY, null, 200).size());
+    String respond = "calendar/events/" + id + "/respond";
+    var yes = Map.of("response", "accepted");
+    api(A, respond, yes, 409);
+    api(B, respond, Map.of("response", "later"), 409);
+    events.clear();
+    postAs(B, respond, Map.of("response", "ignored"));
+    assertSingleUpdate(events, B);
+    assertEquals(
+        "ignored",
+        api(B, "calendar/invitations", null, 200).at("/0/participants/1/response").asText());
+    assertEquals("pending", api(A, JANUARY, null, 200).at("/1/participants/1/response").asText());
+    postAs(C, respond, Map.of("response", "rejected"));
+    assertEquals(0, api(C, "calendar/invitations", null, 200).size());
+    api(C, respond, yes, 409);
+    postAs(B, respond, yes);
+    assertEquals(0, api(B, "calendar/invitations", null, 200).size());
+    var accepted = api(B, JANUARY, null, 200).at("/1/participants");
+    assertEquals("accepted", accepted.at("/1/response").asText());
+    assertEquals("rejected", accepted.at("/2/response").asText());
+    String other = postAs(A, "calendar/events", meeting).get("id").asText();
+    postAs(B, "contacts/alf/block", Map.of());
+    api(A, "calendar/events", meeting, 409);
+    assertEquals(0, api(B, "calendar/invitations", null, 200).size());
+    api(B, "calendar/events/" + other + "/respond", yes, 409);
+    assertEquals(id, api(B, JANUARY, null, 200).at("/1/id").asText());
+    postAs(A, "calendar/events/" + id + "/cancel", Map.of());
+    assertEquals(1, api(B, JANUARY, null, 200).size());
+    s.update("update accounts set deletion=? where handle=?", s.now() - 1, A);
+    retention.sweep();
+    assertEquals(0, api(C, "calendar/invitations", null, 200).size());
+  }
+
+  @Test
+  void availabilityIsMergedClippedAndPrivate() throws Exception {
+    String path = "calendar/availability?peer=ben&date=2031-01-02&zone=UTC";
+    api(A, path, null, 409);
+    connect();
+    postAs(B, "calendar/events", plan("leave", JAN2 - HOUR, JAN2 + HOUR));
+    postAs(B, "calendar/events", plan("activity", JAN2, JAN2 + 2 * HOUR));
+    postAs(B, "calendar/events", plan("meeting", JAN2 + 2 * HOUR, JAN2 + 3 * HOUR));
+    postAs(B, "calendar/events", plan("activity", JAN2 + 23 * HOUR, JAN2 + 25 * HOUR));
+    assertEquals(
+        json.valueToTree(
+            List.of(
+                Map.of("start", JAN2, "end", JAN2 + 3 * HOUR),
+                Map.of("start", JAN2 + 23 * HOUR, "end", JAN2 + Store.DAY))),
+        api(A, path, null, 200));
+    var holiday =
+        api(A, "calendar/availability?peer=ben&date=2031-01-01&zone=Asia/Kuala_Lumpur", null, 200);
+    assertEquals(
+        json.valueToTree(List.of(Map.of("start", JAN2 - 32 * HOUR, "end", JAN2 - 8 * HOUR))),
+        holiday);
+    postAs(B, "contacts/alf/block", Map.of());
+    api(A, path, null, 409);
+  }
+
+  Map<String, Object> slot(long start, long end, String... people) {
+    return Map.of("zone", "UTC", "start", start, "end", end, "participants", List.of(people));
+  }
+
+  @Test
+  void conflictsUseAcceptedIntervalsAndOnlyWarn() throws Exception {
+    connect();
+    String path = "calendar/conflicts";
+    api(A, path, slot(JAN2, JAN2 + HOUR, C), 409);
+    api(A, path, slot(JAN2, JAN2 + 25 * HOUR, B), 409);
+    postAs(B, "calendar/events", plan("activity", JAN2, JAN2 + HOUR));
+    var during = slot(JAN2, JAN2 + HOUR, A, B);
+    var after = slot(JAN2 + HOUR, JAN2 + 2 * HOUR, A, B);
+    assertEquals(0, postAs(A, path, after).size());
+    assertEquals(json.valueToTree(List.of(B)), postAs(A, path, during));
+    assertEquals(2, postAs(A, path, slot(JAN2 - HOUR, JAN2, A, B)).size());
+    String id =
+        postAs(A, "calendar/events", plan("meeting", JAN2, JAN2 + 2 * HOUR, B)).get("id").asText();
+    assertEquals(json.valueToTree(List.of(A)), postAs(A, path, after));
+    postAs(B, "calendar/events/" + id + "/respond", Map.of("response", "accepted"));
+    assertEquals(json.valueToTree(List.of(A, B)), postAs(A, path, after));
+    postAs(B, "contacts/alf/remove", Map.of());
+    api(A, path, after, 409);
+  }
+
+  @Test
+  void inboxCountsOnlyPendingInvitationsAndDueAcceptedAlerts() throws Exception {
+    connect();
+    long soon = s.now() + 300_000;
+    var meeting = plan("meeting", soon, soon + HOUR, B);
+    String id = postAs(A, "calendar/events", meeting).get("id").asText();
+    var ben = api(B, "inbox", null, 200);
+    assertEquals(1, ben.path("invitationCount").asInt());
+    assertEquals(0, ben.get("calendarAlerts").size());
+    String respond = "calendar/events/" + id + "/respond";
+    postAs(B, respond, Map.of("response", "ignored"));
+    assertEquals(0, api(B, "inbox", null, 200).get("invitationCount").asInt());
+    postAs(B, respond, Map.of("response", "accepted"));
+    postAs(A, "calendar/events", plan("activity", soon - HOUR, soon));
+    postAs(A, "calendar/events", plan("leave", soon + HOUR, soon + 2 * HOUR));
+    meeting.put("alertMinutes", 0);
+    postAs(A, "calendar/events", meeting);
+    var alerts = json.valueToTree(List.of(Map.of("id", id, "start", soon, "title", "Planning")));
+    assertEquals(alerts, api(A, "inbox", null, 200).get("calendarAlerts"));
+    assertEquals(alerts, api(B, "inbox", null, 200).get("calendarAlerts"));
+    postAs(B, "contacts/alf/remove", Map.of());
+    assertEquals(0, api(B, "inbox", null, 200).get("invitationCount").asInt());
   }
 
   Map<String, String> message(String body) {

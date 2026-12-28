@@ -11,6 +11,7 @@ export type Self = Profile & {
 }
 export type Device = { id: string; label: string; last_used: number; present: boolean }
 export type Invite = { room: string; title: string; inviter: string; expires: number }
+export type CalendarAlert = { id: string; title: string; start: number }
 export type Info = { support: string; local: boolean }
 export type Lookup = Profile & { state: Thread['state'] }
 export type Reaction = {
@@ -65,6 +66,8 @@ export type Inbox = {
   threads: Thread[]
   self: Self
   invites: Invite[]
+  invitationCount?: number
+  calendarAlerts?: CalendarAlert[]
   restricted?: boolean
 }
 export type Send = {

@@ -51,6 +51,103 @@ async function connect(a: Page, b: Page, handle: string, contact: string) {
   await expect(a.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
 }
 
+test('Calendar keeps leave private and allows an overlapping meeting invitation', async ({
+  browser,
+  baseURL,
+}, info) => {
+  const timezoneId = 'Asia/Kuala_Lumpur'
+  const owner = await browser.newPage({ baseURL, timezoneId, colorScheme: 'dark' })
+  const guest = await browser.newPage({
+    baseURL,
+    timezoneId,
+    viewport: { width: 390, height: 844 },
+  })
+  const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+  const start = Date.parse('2029-05-14T09:00:00+08:00')
+  const end = start + 3600000
+  const month = '/api/calendar?from=2029-05-01&to=2029-06-01&zone=Asia%2FKuala_Lumpur'
+  try {
+    await connect(owner, guest, 'ren', 'sol')
+    const leave = await guest.request.post('/api/calendar/events', {
+      headers,
+      data: {
+        kind: 'leave',
+        title: 'Private appointment',
+        description: 'Personal details',
+        location: '',
+        start,
+        end,
+        participants: [],
+        alertMinutes: 0,
+      },
+    })
+    expect(leave.ok()).toBeTruthy()
+    const availability = await owner.request.get(
+      '/api/calendar/availability?peer=sol&date=2029-05-14&zone=Asia%2FKuala_Lumpur',
+      { headers },
+    )
+    expect(await availability.json()).toEqual([{ start, end }])
+    await button(owner, 'Calendar').click()
+    await button(owner, 'View availability for SOL').click()
+    await owner.getByLabel('Choose date', { exact: true }).fill('2029-05-14')
+    await expect(owner.getByText('Busy', { exact: true }).first()).toBeVisible()
+    await expect(owner.getByText('Private appointment')).toHaveCount(0)
+    await owner.screenshot({ path: info.outputPath('busy.png') })
+    await button(owner, 'Select 09:30').click()
+    await expect(owner.getByRole('status').filter({ hasText: 'Conflict' })).toBeVisible()
+    const calendar = owner.getByRole('dialog', { name: 'Calendar', exact: true })
+    await calendar.getByRole('button', { name: 'Create', exact: true }).click()
+    const editor = owner.getByRole('dialog', { name: 'New event' })
+    await editor.getByLabel('Title', { exact: true }).fill('Project kickoff')
+    await editor.getByLabel('Description', { exact: true }).fill('Review the launch plan')
+    await expect(editor.getByLabel('Date', { exact: true })).toHaveValue('2029-05-14')
+    await expect(editor.getByLabel('Start time', { exact: true })).toHaveValue('09:30')
+    await expect(editor.getByLabel('End time', { exact: true })).toHaveValue('10:30')
+    await button(owner, 'Room').click()
+    await editor.getByLabel('Room name', { exact: true }).fill('Cedar')
+    await expect(button(owner, 'Remove @sol')).toBeVisible()
+    await expect(editor.getByText('Conflict', { exact: true }).first()).toBeVisible()
+    await owner.screenshot({ path: info.outputPath('conflict.png') })
+    await button(owner, 'Create event').click()
+    await expect(editor).toHaveCount(0)
+    await expect(owner.getByText('Project kickoff', { exact: true }).first()).toBeVisible()
+    await owner.screenshot({ path: info.outputPath('calendar.png') })
+    const inviteList = guest.getByRole('dialog', { name: 'Meeting invitations' })
+    await button(guest, 'Calendar').click()
+    await button(guest, 'Invitations').click()
+    for (const content of ['Project kickoff', 'Cedar', 'Review the launch plan', 'REN', 'SOL'])
+      await expect(inviteList).toContainText(content)
+    await guest.screenshot({ path: info.outputPath('invitation.png') })
+    await button(guest, 'Ignore').click()
+    await expect(button(guest, 'Ignore')).toHaveCount(0)
+    const before = await (await guest.request.get(month, { headers })).json()
+    expect(before.map((event: { kind: string }) => event.kind)).toEqual(['holiday', 'leave'])
+    await button(guest, 'Accept').click()
+    await expect
+      .poll(async () => {
+        const events = await (await guest.request.get(month, { headers })).json()
+        return events.map((event: { title: string }) => event.title)
+      })
+      .toContain('Project kickoff')
+    const response = await owner.request.get(month, { headers })
+    const meeting = (await response.json()).find(
+      (event: { kind: string }) => event.kind === 'meeting',
+    )
+    expect(meeting.participants).toContainEqual(
+      expect.objectContaining({ handle: 'sol', response: 'accepted' }),
+    )
+    const cancel = await owner.request.post('/api/calendar/events/' + meeting.id + '/cancel', {
+      headers,
+      data: {},
+    })
+    expect(cancel.ok()).toBeTruthy()
+    expect(await (await guest.request.get(month, { headers })).json()).toEqual(before)
+  } finally {
+    await owner.close()
+    await guest.close()
+  }
+})
+
 test('Emoji messages and shared reactions with live counts and names', async ({
   page: a,
   browser,

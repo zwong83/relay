@@ -1,0 +1,319 @@
+.cal-timeline {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  --axis: 64px;
+  --hour: 88px;
+}
+.cal-time-scroll {
+  flex: 1;
+  overflow: auto;
+  scrollbar-width: thin;
+  scroll-padding-block: calc(var(--head, 44px) + 8px) 12px;
+  scroll-padding-inline-start: var(--axis);
+  background: var(--raised);
+}
+.cal-sheet.cal-week {
+  min-width: calc(var(--axis) + 7 * 118px);
+}
+.cal-time-head,
+.cal-hours {
+  display: grid;
+  grid-template-columns: var(--axis) repeat(var(--columns), minmax(0, 1fr));
+}
+.cal-time-head {
+  position: sticky;
+  z-index: 5;
+  top: 0;
+  background: var(--panel);
+  border-bottom: 1px solid var(--edge);
+  align-items: stretch;
+  font-size: 13px;
+}
+.cal-time-head > * {
+  min-width: 0;
+  border-left: 1px solid var(--edge);
+  padding: 12px;
+}
+.cal-time-head > small {
+  border: 0;
+  position: sticky;
+  left: 0;
+  padding-inline: 0;
+  background: var(--panel);
+  text-align: center;
+  z-index: 1;
+  align-content: center;
+}
+.cal-time-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cal-time-head > button {
+  justify-content: center;
+  gap: 6px;
+  border-radius: 0;
+  padding: 8px 4px;
+}
+.cal-time-head b {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+}
+.cal-time-head [aria-current] b {
+  background: var(--bubble);
+  color: var(--on-primary);
+}
+.cal-time-head > div {
+  padding: 3px;
+  max-height: clamp(44px, 12vh, 120px);
+  overflow: auto;
+  scrollbar-width: thin;
+  border-top: 1px solid var(--edge);
+}
+.cal-hours {
+  position: relative;
+  height: calc(24 * var(--hour));
+  font-variant-numeric: tabular-nums;
+}
+.cal-ruler {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  background: var(--panel);
+  text-align: center;
+}
+.cal-ruler small {
+  display: block;
+  height: var(--hour);
+  font-size: 12px;
+  transform: translateY(-7px);
+}
+.cal-ruler small:first-of-type {
+  transform: translateY(2px);
+}
+.cal-lane {
+  position: relative;
+  border-left: 1px solid var(--edge);
+}
+.cal-slots {
+  position: absolute;
+  inset: 0;
+}
+.cal-slots button {
+  -webkit-tap-highlight-color: transparent;
+  width: 100%;
+  height: calc(var(--hour) / 2);
+  border-radius: 0;
+  border-bottom: 1px dashed color-mix(in srgb, var(--edge) 62%, transparent);
+  padding: 0 8px;
+  font-size: 12px;
+  color: var(--accent);
+}
+.cal-slots button:nth-child(even) {
+  border-bottom: 1px solid var(--edge);
+}
+.cal-slots button span {
+  opacity: 0;
+}
+.cal-slots button:focus-visible {
+  background: var(--wash);
+  position: relative;
+  z-index: 2;
+}
+.cal-slots button:focus-visible span {
+  opacity: 1;
+}
+@media (hover: hover) {
+  .cal-slots button:hover span {
+    opacity: 1;
+  }
+}
+.cal-hours:has(.cal-peer-hours) .cal-slots {
+  right: -100%;
+}
+.cal-peer-hours {
+  pointer-events: none;
+}
+.cal-slots button[aria-pressed]:hover {
+  background: transparent;
+}
+.cal-slots button[aria-pressed] span {
+  display: none;
+}
+.cal-slots button[aria-pressed]:focus-visible span {
+  display: inline;
+}
+.cal-selection {
+  scroll-margin-bottom: 4px;
+}
+.cal-block {
+  display: block;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--tone) 14%, var(--raised));
+  color: var(--tone);
+  border-left: 3px solid var(--tone);
+  overflow: hidden;
+  padding: 6px 9px;
+  min-height: 0;
+  box-shadow:
+    inset 0 -2px var(--raised),
+    inset -2px 0 var(--raised);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.cal-block:hover {
+  background: color-mix(in srgb, var(--tone) 22%, var(--raised));
+  color: var(--tone);
+}
+.cal-block-label {
+  display: block;
+}
+.cal-block-label > * {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cal-block small {
+  color: inherit;
+  margin-top: 2px;
+}
+.cal-block-label > span {
+  font-size: 12px;
+  color: var(--dim);
+}
+.cal-time-head .cal-block {
+  width: 100%;
+  padding-block: 5px;
+}
+.cal-hours .cal-block {
+  position: absolute;
+  overflow: clip;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+.cal-hours .cal-block-label {
+  flex: none;
+  position: sticky;
+  top: calc(var(--head, 44px) + 5px);
+}
+.cal-occupied {
+  --tone: var(--dim);
+  border-left: 0;
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      transparent 0 5px,
+      color-mix(in srgb, var(--dim) 8%, transparent) 5px 7px
+    ),
+    color-mix(in srgb, var(--dim) 14%, var(--raised));
+  color: var(--ink);
+}
+.cal-selection,
+.cal-now {
+  position: absolute;
+  left: var(--axis);
+  right: 0;
+  pointer-events: none;
+}
+.cal-selection {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-block: 2px solid var(--accent);
+  padding: 5px;
+  z-index: 1;
+}
+.cal-selection strong {
+  display: inline-block;
+  padding: 4px 9px;
+  border-radius: 5px;
+  font-size: 12px;
+  background: var(--bubble);
+  color: var(--on-primary);
+}
+.cal-now,
+.cal-now-label {
+  --red: light-dark(#c52d42, #ff7788);
+}
+.cal-now {
+  border-top: 1px solid var(--red);
+  z-index: 2;
+}
+.cal-now::before {
+  content: '';
+  display: block;
+  width: 9px;
+  height: 9px;
+  margin: -5px;
+  border-radius: 50%;
+  background: var(--red);
+}
+.cal-now-label {
+  position: absolute;
+  left: 0;
+  z-index: 1;
+  padding: 3px 0;
+  width: 100%;
+  transform: translateY(-50%);
+  background: var(--panel);
+  text-align: center;
+  color: var(--red);
+  font-size: 12px;
+  font-weight: 650;
+}
+.cal-choice {
+  border-top: 1px solid var(--edge);
+  padding: 10px 15px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 66px;
+}
+.cal-choice [role='status'] small {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin-top: 4px;
+  color: var(--success);
+}
+.cal-choice [role='status'] .warning {
+  color: var(--cal-leave);
+}
+.cal-choice svg {
+  width: 15px;
+  height: 15px;
+}
+@media (max-width: 690px) {
+  .cal-timeline {
+    --axis: 50px;
+  }
+  .cal-time-head > strong {
+    padding: 12px 7px;
+  }
+  .cal-time-head small {
+    font-size: 10px;
+  }
+  .cal-ruler small,
+  .cal-now-label {
+    font-size: 11px;
+  }
+  .cal-block {
+    font-size: 12px;
+    padding: 5px;
+  }
+  .cal-choice {
+    padding: 8px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .cal-choice small {
+    font-size: 11px;
+  }
+  .cal-choice .primary {
+    padding-inline: 14px;
+  }
+}

@@ -22,6 +22,7 @@ class Chat {
   private final TypingPresence typing;
   private final Emoji emoji;
   private final Mentions mentions;
+  private final Schedule schedule;
 
   Chat(
       Store s,
@@ -30,7 +31,8 @@ class Chat {
       Contacts contacts,
       TypingPresence typing,
       Emoji emoji,
-      Mentions mentions) {
+      Mentions mentions,
+      Schedule schedule) {
     this.s = s;
     this.live = live;
     this.groups = groups;
@@ -38,6 +40,7 @@ class Chat {
     this.typing = typing;
     this.emoji = emoji;
     this.mentions = mentions;
+    this.schedule = schedule;
   }
 
   record Attachment(String id, String name, String type, long size) {}
@@ -418,7 +421,19 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
             """,
             me,
             s.now());
-    return Map.of("self", self, "threads", threads, "invites", invites, "topic", live.topic(me));
+    return Map.of(
+        "self",
+        self,
+        "threads",
+        threads,
+        "invites",
+        invites,
+        "topic",
+        live.topic(me),
+        "invitationCount",
+        schedule.invitationCount(me),
+        "calendarAlerts",
+        schedule.alerts(me));
   }
 
   @GetMapping("/threads/{peer}/messages/{requestId}")

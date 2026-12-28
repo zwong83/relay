@@ -27,12 +27,14 @@ export function Dropdown({
   options,
   defaultValue,
   placeholder,
+  onChange,
 }: {
   label: string
   name: string
   options: Choice[]
   defaultValue?: string
   placeholder?: string
+  onChange?: (value: string) => void
 }) {
   const id = useId()
   const [value, setValue] = useState(defaultValue ?? '')
@@ -51,6 +53,7 @@ export function Dropdown({
   function choose(index: number) {
     setValue(options[index].value)
     setActive(undefined)
+    onChange?.(options[index].value)
   }
 
   function navigate(event: KeyboardEvent<HTMLButtonElement>) {

@@ -14,6 +14,23 @@ create table if not exists accounts (
   created bigint not null
 );
 alter table accounts add column if not exists status text not null default '';
+create table if not exists calendar_events (
+  id varchar(36) primary key,
+  organizer varchar(30) not null references accounts on delete cascade,
+  kind varchar(10) not null check (kind in ('meeting','activity','leave','holiday')),
+  title text not null, description text not null, location text not null,
+  starts_at bigint not null, ends_at bigint not null check (ends_at>starts_at),
+  alert_minutes integer not null check (alert_minutes between 0 and 1440)
+);
+create index if not exists calendar_organizer on calendar_events(organizer);
+create index if not exists calendar_times on calendar_events(starts_at,ends_at);
+create table if not exists calendar_participants (
+  event_id varchar(36) references calendar_events on delete cascade,
+  handle varchar(30) references accounts on delete cascade,
+  response varchar(8) not null check (response in ('pending','accepted','ignored','rejected')),
+  primary key(event_id,handle)
+);
+create index if not exists calendar_by_user on calendar_participants(handle,response,event_id);
 create table if not exists admissions(email varchar(254) primary key);
 create table if not exists proofs (
   token varchar(64) primary key, purpose text not null, email text not null,

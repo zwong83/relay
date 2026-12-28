@@ -176,7 +176,7 @@ export function MessageActions({
           ],
           ...(mine && connected
             ? [
-                ['edit', 'Edit', SquarePen],
+                ...(!message.emojiColor ? [['edit', 'Edit', SquarePen]] : []),
                 ['resend', 'Resend', RotateCcw],
                 ['recall', 'Recall for everyone', RotateCcw],
               ]

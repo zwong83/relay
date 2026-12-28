@@ -103,6 +103,145 @@ class ChatTest {
   }
 
   @Test
+  void reactionsGroupUsersAndToggleOnlyTheCurrentAccount() throws Exception {
+    connect();
+    s.update("update accounts set display_name='Ben Lee' where handle=?", B);
+    long id = postAs(A, "threads/ben/messages", message("Hi 👋")).asLong();
+    String path = "/messages/" + id + "/reactions";
+    var heart = Map.of("emoji", "❤️");
+    postAs(A, "threads/ben" + path, heart);
+    postAs(B, "threads/alf" + path, heart);
+    String pointer = "/threads/0/messages/0/reactions";
+    var reactions = api(A, "inbox", null, 200).at(pointer);
+    assertEquals(1, reactions.size());
+    assertEquals("❤️", reactions.at("/0/emoji").asText());
+    assertEquals(2, reactions.at("/0/users").size());
+    assertEquals(B, reactions.at("/0/users/1/handle").asText());
+    assertEquals("Ben Lee", reactions.at("/0/users/1/name").asText());
+    postAs(A, "threads/ben" + path, heart);
+    reactions = api(B, "inbox", null, 200).at(pointer);
+    assertEquals(1, reactions.at("/0/users").size());
+    assertEquals(B, reactions.at("/0/users/0/handle").asText());
+    postAs(B, "threads/alf" + path, heart);
+    assertEquals(0, api(A, "inbox", null, 200).at(pointer).size());
+  }
+
+  @Test
+  void reactionsRequireOneEmojiAndAnAvailablePost() throws Exception {
+    connect();
+    long id = postAs(A, "threads/ben/messages", message("Hi")).asLong();
+    String path = "/messages/" + id + "/reactions";
+    var wave = Map.of("emoji", "👋🏽");
+    for (String value : List.of("A", "1", "", "😅😅", "👏x"))
+      api(B, "threads/alf" + path, Map.of("emoji", value), 409);
+    api(C, "threads/alf" + path, wave, 409);
+    postAs(B, "threads/alf" + path, wave);
+    postAs(B, "threads/alf/messages/" + id + "/action", Map.of("action", "delete"));
+    api(B, "threads/alf" + path, wave, 409);
+    postAs(A, "threads/ben/messages/" + id + "/action", Map.of("action", "recall"));
+    api(A, "threads/ben" + path, wave, 409);
+    assertEquals(0, api(A, "inbox", null, 200).at("/threads/0/messages/0/reactions").size());
+  }
+
+  @Test
+  void customEmojiArePrivateReusableAndValidated() throws Exception {
+    var badge = Map.of("emoji", "Très Bien", "color", "#ACDA20");
+    postAs(A, "emoji", badge);
+    postAs(A, "emoji", Map.of("emoji", "Très Bien", "color", "#acda20"));
+    var saved = api(A, "emoji", null, 200);
+    assertEquals(1, saved.size());
+    assertEquals("Très Bien", saved.at("/0/emoji").asText());
+    assertEquals("#acda20", saved.at("/0/color").asText());
+    assertEquals(0, api(B, "emoji", null, 200).size());
+    for (String value : List.of("", "A  B", "  ", "No!", "👍", "x".repeat(17), "<img>"))
+      api(A, "emoji", Map.of("emoji", value, "color", "#acda20"), 409);
+    for (String color : List.of("blue", "#123", "#fffffg", "url()"))
+      api(A, "emoji", Map.of("emoji", "Yes", "color", color), 409);
+    api(A, "emoji", Map.of("emoji", "🎶"), 409);
+  }
+
+  @Test
+  void customReactionsUseBothWordAndColorAndCanBeSharedByOthers() throws Exception {
+    connect();
+    long id = postAs(A, "threads/ben/messages", message("Hello")).asLong();
+    String path = "/messages/" + id + "/reactions";
+    var badge = Map.of("emoji", "Bravo", "color", "#ff4455");
+    postAs(A, "threads/ben" + path, badge);
+    postAs(B, "threads/alf" + path, badge);
+    postAs(B, "threads/alf" + path, Map.of("emoji", "Bravo", "color", "#44ff55"));
+    var reactions = api(A, "inbox", null, 200).at("/threads/0/messages/0/reactions");
+    assertEquals(2, reactions.size());
+    assertEquals("Bravo", reactions.at("/0/emoji").asText());
+    assertEquals("#ff4455", reactions.at("/0/color").asText());
+    assertEquals(2, reactions.at("/0/users").size());
+    assertEquals(1, reactions.at("/1/users").size());
+    postAs(A, "threads/ben" + path, Map.of("emoji", "Bravo", "color", "#FF4455"));
+    reactions = api(B, "inbox", null, 200).at("/threads/0/messages/0/reactions");
+    assertEquals(1, reactions.at("/0/users").size());
+    assertEquals(B, reactions.at("/0/users/0/handle").asText());
+    api(A, "threads/ben" + path, Map.of("emoji", "!", "color", "#ffffff"), 409);
+  }
+
+  @Test
+  void customMessagesPreserveStyleAcrossRetriesAndForwarding() throws Exception {
+    connect();
+    String path = "threads/ben/messages";
+    var input = new HashMap<>(message("Go Team"));
+    input.put("emojiColor", "#1ADF33");
+    long id = postAs(A, path, input).asLong();
+    var entry = api(B, "inbox", null, 200).at("/threads/0/messages/0");
+    assertEquals("#1adf33", entry.at("/emojiColor").asText());
+    assertEquals("Go Team", entry.at("/body").asText());
+    assertEquals(id, postAs(A, path, input).asLong());
+    input.put("emojiColor", "#123456");
+    api(A, path, input, 409);
+    api(A, path + "/" + id + "/action", Map.of("action", "edit", "body", "changed"), 409);
+    postAs(
+        A,
+        path + "/forward",
+        Map.of("ids", List.of(id), "peers", List.of(B), "requestId", UUID.randomUUID()));
+    postAs(A, path + "/" + id + "/action", Map.of("action", "recall"));
+    var messages = api(B, "inbox", null, 200).at("/threads/0/messages");
+    assertTrue(messages.at("/0/emojiColor").isNull());
+    assertEquals("#1adf33", messages.at("/1/emojiColor").asText());
+    assertEquals("Go Team", messages.at("/1/body").asText());
+    api(
+        A,
+        path,
+        Map.of("body", "👍", "emojiColor", "#112233", "requestId", UUID.randomUUID()),
+        409);
+  }
+
+  @Test
+  void simultaneousReactionClicksRespectGroupMembershipAndUserIdentity() throws Exception {
+    connect();
+    String room = postAs(A, "groups", Map.of("title", "Lunch")).get("id").asText();
+    String path = "groups/" + room + "/", thread = "threads/" + room;
+    var wave = Map.of("emoji", "👋");
+    long before = postAs(A, thread + "/messages", message("before")).asLong();
+    postAs(A, path + "invite", Map.of("target", B));
+    postAs(B, path + "accept", Map.of());
+    api(B, thread + "/messages/" + before + "/reactions", wave, 409);
+    long id = postAs(A, thread + "/messages", message("after")).asLong();
+    String reactions = thread + "/messages/" + id + "/reactions";
+    try (var pool = Executors.newFixedThreadPool(3)) {
+      var clicks =
+          List.of(A, B, B).stream()
+              .map(user -> pool.submit(() -> postAs(user, reactions, wave)))
+              .toList();
+      for (var click : clicks) click.get(10, TimeUnit.SECONDS);
+    }
+    var result = postAs(B, thread + "/messages/lookup", Map.of("ids", List.of(id)));
+    var users = result.at("/0/reactions/0/users");
+    assertEquals(1, users.size());
+    assertEquals(A, users.at("/0/handle").asText());
+    postAs(A, path + "remove", Map.of("target", B));
+    api(B, reactions, wave, 409);
+    postAs(A, path + "close", Map.of());
+    api(A, reactions, wave, 409);
+  }
+
+  @Test
   void newPasswordsRequireAllCharacterTypesAndCountUnicodeCodePoints() throws Exception {
     for (String invalid :
         List.of(
@@ -725,13 +864,18 @@ class ChatTest {
   @Test
   void deletionAndTombstones() throws Exception {
     connect();
-    postAs(A, "threads/ben/messages", message("retain"));
+    long id = postAs(A, "threads/ben/messages", message("retain")).asLong();
+    var badge = Map.of("emoji", "Goodbye", "color", "#112233");
+    postAs(A, "emoji", badge);
+    postAs(A, "threads/ben/messages/" + id + "/reactions", badge);
     api(A, "account/delete", Map.of("current", "wrong"), 409);
     postAs(A, "account/delete", Map.of("current", PASS));
     api(A, "inbox", null, 401);
     s.update("update accounts set deletion=? where handle=?", s.now() - 1, A);
     retention.sweep();
     assertFalse(s.exists("accounts where handle=?", A));
+    assertFalse(s.exists("custom_emoji where owner_id=?", A));
+    assertFalse(s.exists("reactions where actor=?", A));
     var history = api(B, "inbox", null, 200);
     assertEquals("Deleted User", history.at("/threads/0/messages/0/name").asText());
     assertFalse(history.toString().contains("alf"));

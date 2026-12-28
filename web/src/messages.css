@@ -1,3 +1,110 @@
+.history article {
+  display: block;
+}
+.message-row {
+  display: flex;
+  align-items: inherit;
+  flex-direction: inherit;
+  gap: inherit;
+}
+.message-controls {
+  align-self: center;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+.mine .message-controls {
+  flex-direction: row-reverse;
+}
+.add-reaction,
+.reaction-people {
+  justify-content: center;
+  color: var(--dim);
+  min-height: 32px;
+  padding: 6px;
+  border-radius: 10px;
+}
+.add-reaction[aria-expanded='true'] {
+  color: var(--accent);
+  background: var(--wash);
+}
+.message-content > .word-emoji {
+  font-size: 19px;
+  padding: 0.43em 0.75em;
+  border-radius: 8px;
+  box-shadow: var(--button);
+}
+.reaction-bar {
+  display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  align-items: center;
+  gap: 5px;
+  margin-top: 5px;
+}
+.mine .reaction-bar {
+  justify-content: flex-end;
+}
+.history article:not(.follow) .reaction-bar {
+  padding-inline: 47px;
+}
+.reaction-chip {
+  min-height: 32px;
+  max-width: 100%;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 14px;
+  border: 1px solid var(--edge);
+  background: var(--raised);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.reaction-chip[aria-pressed='true'],
+.reaction-chip:hover {
+  border-color: var(--accent);
+  background: var(--wash);
+  color: var(--accent);
+}
+.reaction-chip .word-emoji {
+  min-width: 0;
+}
+.reaction-glyph {
+  font-size: 17px;
+  line-height: 1;
+}
+.reaction-people svg {
+  width: 16px;
+  height: 16px;
+}
+.reaction-names {
+  display: grid;
+  gap: 18px;
+}
+.reaction-names strong,
+.reaction-names li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.reaction-names strong {
+  font-size: 13px;
+}
+.reaction-names ul {
+  list-style: none;
+  padding: 4px 0 0;
+  margin: 0;
+}
+.reaction-names li {
+  padding: 10px 0;
+  font-size: 14px;
+}
+.reaction-names li + li {
+  border-top: 1px solid var(--edge);
+}
 .message-actions {
   position: relative;
   flex: none;
@@ -226,9 +333,17 @@
 .forward-targets input[type='checkbox'] {
   width: auto;
 }
+@media (max-width: 760px) {
+  .history article:not(.follow) .reaction-bar {
+    padding-inline: 35px;
+  }
+}
 @media (max-width: 600px) {
+  .history article:not(.follow) .reaction-bar {
+    padding-inline: 33px;
+  }
   .history .message-content {
-    max-width: calc(100% - 83px);
+    max-width: calc(100% - 106px);
   }
   .message-select ~ .message-content {
     max-width: calc(100% - 110px);
@@ -255,5 +370,18 @@
   }
   .selection-bar button {
     padding: 5px;
+  }
+}
+@media (max-width: 480px) {
+  .floating footer form:has(textarea) {
+    flex-wrap: wrap;
+  }
+  .floating footer textarea {
+    flex: 1 0 100%;
+    order: -1;
+    padding-inline: 7px;
+  }
+  .floating footer form .primary {
+    margin-inline-start: auto;
   }
 }

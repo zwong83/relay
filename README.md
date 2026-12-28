@@ -36,6 +36,12 @@ Each inbox thread includes its latest 50 messages; older history is loaded in pa
 
 The API encrypts message bodies, attachment contents, reaction text, saved emoji text, and support evidence and outcomes before database storage using `RELAY_CONTENT_KEY`. The API needs the same key after every restart to read that content. Call media travels between browsers. The API keeps call signaling and typing presence in memory. Calls currently use no configured STUN/TURN servers, so connectivity depends on the browsers' network paths.
 
+## Group mentions
+
+Type `@` or tap the **@** button in a group chat to search by display name or username. Choose **@all** to mention everyone else, or use **Select multiple** to pick several members together. You can also type several usernames in one message. When you're the only member, there are no suggestions.
+
+Relay highlights mentions in the conversation and adds `@` to the group's unread count for recipients. Forwarded text doesn't send a new mention. If a member's username is `all`, the picker inserts `@{all}` to address that person individually.
+
 ## Emoji and reactions
 
 Select **Insert emoji** in the composer to add emoji at the cursor. To make a colored word badge, choose **Custom → Create emoji**, enter up to 16 characters using letters, numbers and spaces, choose a background color and select **Save emoji**. Saved badges belong to your account. Choose a badge and press **Send** to post it as a standalone message.

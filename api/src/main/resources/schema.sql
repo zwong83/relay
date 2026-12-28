@@ -71,6 +71,12 @@ alter table posts add column if not exists recalled boolean not null default fal
 alter table posts add column if not exists reply_id bigint;
 alter table posts add column if not exists forwarded boolean not null default false;
 alter table posts add column if not exists emoji_color varchar(7);
+create table if not exists post_mentions (
+  post_id bigint references posts on delete cascade,
+  period_id bigint references participants(period_id) on delete cascade,
+  primary key(post_id,period_id)
+);
+create index if not exists mentions_by_membership on post_mentions(period_id,post_id);
 create table if not exists custom_emoji (
   id bigint generated always as identity primary key,
   owner_id varchar(30) not null references accounts on delete cascade,

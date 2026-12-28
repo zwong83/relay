@@ -42,6 +42,7 @@ import './messages.css'
 import './groups.css'
 import { GroupDetails } from './group-details'
 import { WordEmoji } from './emoji'
+import { MessageInput } from './mentions'
 import { EmojiButton, ReactionBar, ReactionNames, type Emoji } from './reactions'
 import { GroupAccess, groupKey, Visibility, visibilityLabel } from './group-access'
 import {
@@ -253,6 +254,7 @@ function ConversationAvatar({
         aria-label={
           thread.title +
           (thread.unread ? ', ' + thread.unread + ' unread messages' : '') +
+          (thread.unreadMention ? ', mentioned you' : '') +
           (thread.pinnedAt ? ', pinned' : '')
         }
         aria-current={selected ? 'true' : undefined}
@@ -271,7 +273,7 @@ function ConversationAvatar({
           )}
           {thread.unread > 0 && (
             <span className="unread-dot" aria-hidden="true">
-              {thread.unread > 99 ? '99+' : thread.unread}
+              {(thread.unreadMention ? '@ ' : '') + (thread.unread > 99 ? '99+' : thread.unread)}
             </span>
           )}
         </span>
@@ -914,7 +916,7 @@ function Conversation({
           {pinnedPreview.emojiColor ? (
             <WordEmoji emoji={pinnedPreview.body} color={pinnedPreview.emojiColor} />
           ) : (
-            pinnedPreview.body && <MessageBody body={pinnedPreview.body} />
+            pinnedPreview.body && <MessageBody body={pinnedPreview.body} mentions={pinnedPreview.mentions} />
           )}
           <MessageAttachments message={pinnedPreview} peer={peer} fail={setError} />
           <button
@@ -1061,7 +1063,7 @@ function Conversation({
                         {m.emojiColor ? (
                           <WordEmoji emoji={m.body} color={m.emojiColor} />
                         ) : (
-                          m.body && <MessageBody body={m.body} />
+                          m.body && <MessageBody body={m.body} mentions={m.mentions} />
                         )}
                         <MessageAttachments message={m} peer={peer} fail={setError} />
                       </>
@@ -1310,13 +1312,13 @@ function Conversation({
                   >
                     <SquareCheckBig />
                   </button>
-                  <textarea
-                    ref={messageInput}
-                    aria-label="Message"
-                    rows={1}
+                  <MessageInput
+                    inputRef={messageInput}
+                    members={thread.members}
+                    me={me}
                     placeholder={'Message ' + thread.title + '…'}
                     value={editing ? editBody : draft}
-                    onChange={(e) => changeText(e.target.value)}
+                    change={changeText}
                     onPaste={(event) => {
                       if (event.clipboardData.files.length && !busy && !retry && !editing) {
                         event.preventDefault()
@@ -1325,12 +1327,7 @@ function Conversation({
                     }}
                     onBlur={typing.stop}
                     readOnly={!!retry || busy || acting}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                        e.preventDefault()
-                        void send()
-                      }
-                    }}
+                    send={send}
                   />
                   <EmojiButton
                     mode="compose"

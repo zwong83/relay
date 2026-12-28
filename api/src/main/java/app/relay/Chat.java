@@ -21,6 +21,7 @@ class Chat {
   private final Contacts contacts;
   private final TypingPresence typing;
   private final Emoji emoji;
+  private final Mentions mentions;
 
   Chat(
       Store s,
@@ -28,13 +29,15 @@ class Chat {
       Groups groups,
       Contacts contacts,
       TypingPresence typing,
-      Emoji emoji) {
+      Emoji emoji,
+      Mentions mentions) {
     this.s = s;
     this.live = live;
     this.groups = groups;
     this.contacts = contacts;
     this.typing = typing;
     this.emoji = emoji;
+    this.mentions = mentions;
   }
 
   record Attachment(String id, String name, String type, long size) {}
@@ -55,7 +58,8 @@ class Chat {
       boolean forwarded,
       Quote reply,
       List<Attachment> attachments,
-      List<Emoji.Reaction> reactions) {}
+      List<Emoji.Reaction> reactions,
+      List<Mentions.Span> mentions) {}
 
   record Window(String channel, long since, boolean closed) {}
 
@@ -156,14 +160,28 @@ and a.suspended_until<=? and d.last_used>?
   }
 
   private List<Entry> entries(List<Map<String, Object>> rows, String me, Window w) {
-    var reactions = emoji.forPosts(rows.stream().map(row -> (Long) row.get("id")).toList());
+    var ids = rows.stream().map(row -> (Long) row.get("id")).toList();
+    var reactions = emoji.forPosts(ids);
+    Map<Long, Set<String>> recipients =
+        w.channel.startsWith("g-") ? mentions.recipients(ids) : Map.of();
     return rows.stream()
-        .map(row -> entry(row, me, w, reactions.getOrDefault(row.get("id"), List.of())))
+        .map(
+            row ->
+                entry(
+                    row,
+                    me,
+                    w,
+                    reactions.getOrDefault(row.get("id"), List.of()),
+                    recipients.getOrDefault(row.get("id"), Set.of())))
         .toList();
   }
 
   private Entry entry(
-      Map<String, Object> row, String me, Window w, List<Emoji.Reaction> reactions) {
+      Map<String, Object> row,
+      String me,
+      Window w,
+      List<Emoji.Reaction> reactions,
+      Set<String> recipients) {
     long id = ((Number) row.get("id")).longValue();
     boolean recalled = (boolean) row.get("recalled");
     Quote quote = null;
@@ -199,12 +217,13 @@ and a.suspended_until<=? and d.last_used>?
                 (String) file.get("name"),
                 (String) file.get("media_type"),
                 ((Number) file.get("size_bytes")).longValue()));
+    String body = recalled ? "" : s.content.decrypt((String) row.get("body"));
     return new Entry(
         id,
         (String) row.get("author"),
         (String) row.get("display_name"),
         UUID.fromString((String) row.get("request_id")),
-        recalled ? "" : s.content.decrypt((String) row.get("body")),
+        body,
         recalled ? null : (String) row.get("emoji_color"),
         ((Number) row.get("sent_at")).longValue(),
         ((Number) row.get("edited_at")).longValue(),
@@ -213,7 +232,8 @@ and a.suspended_until<=? and d.last_used>?
         (boolean) row.get("forwarded"),
         recalled ? null : quote,
         files,
-        recalled ? List.of() : reactions);
+        recalled ? List.of() : reactions,
+        Mentions.spans(body, me, recipients));
   }
 
   List<Entry> page(Window w, long before, String me) {
@@ -275,6 +295,15 @@ order by id desc limit 50
             Math.max(w.since, seen),
             me,
             me));
+    if (view.get("period_id") instanceof Long period)
+      view.put(
+          "unreadMention",
+          s.exists(
+              "post_mentions t where t.period_id=? and t.post_id>? and not exists (select 1 from"
+                  + " message_marks m where m.reader=? and m.post_id=t.post_id and m.hidden)",
+              period,
+              Math.max(w.since, seen),
+              me));
   }
 
   @GetMapping("/inbox")
@@ -382,6 +411,10 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
   }
 
   private long submit(String peer, Submission input, boolean files) {
+    return submit(peer, input, files, false);
+  }
+
+  private long submit(String peer, Submission input, boolean files, boolean forwarded) {
     String me = s.me();
     check(input.body != null, "Message text required.");
     field(input.body, 4000, !files);
@@ -413,25 +446,28 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
     requireMessaging(me, peer, w);
     if (input.replyId != null) available(me, w, input.replyId, false);
     s.update(
-        "insert into posts(channel,author,request_id,body,sent_at,reply_id,emoji_color)"
-            + " values(?,?,?,?,?,?,?)",
+        "insert into posts(channel,author,request_id,body,sent_at,reply_id,emoji_color,forwarded)"
+            + " values(?,?,?,?,?,?,?,?)",
         w.channel,
         me,
         input.requestId.toString(),
         s.content.encrypt(input.body),
         s.now(),
         input.replyId,
-        input.emojiColor);
-    if (group) groups.broadcast(peer);
-    else s.notifyUsers(me, peer);
-    return ((Number)
-            s.one(
-                    "select id from posts where channel=? and author=? and request_id=?",
-                    w.channel,
-                    me,
-                    input.requestId.toString())
-                .get("id"))
-        .longValue();
+        input.emojiColor,
+        forwarded);
+    long id =
+        ((Number)
+                s.one(
+                        "select id from posts where channel=? and author=? and request_id=?",
+                        w.channel,
+                        me,
+                        input.requestId.toString())
+                    .get("id"))
+            .longValue();
+    if (group && !forwarded) mentions.save(peer, id, me, input.body);
+    broadcast(peer, me);
+    return id;
   }
 
   private Map<String, Object> available(String me, Window w, long id, boolean lock) {
@@ -522,6 +558,10 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
       check(row.get("emoji_color") == null, "Custom emoji cannot be edited.");
       check(input.body != null, "Message text required.");
       field(input.body, 4000, !s.exists("attachments where post_id=?", id));
+      if (peer.startsWith("g-")) {
+        s.update("delete from post_mentions where post_id=?", id);
+        mentions.save(peer, id, me, input.body);
+      }
       s.update(
           "update posts set body=?,edited_at=? where id=?",
           s.content.encrypt(input.body),
@@ -534,6 +574,7 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
           id);
       s.update("delete from attachments where post_id=?", id);
       s.update("delete from reactions where post_id=?", id);
+      s.update("delete from post_mentions where post_id=?", id);
       s.update("update message_marks set pinned=false where post_id=?", id);
     }
     broadcast(peer, me);
@@ -700,8 +741,8 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
                     s.content.decrypt((String) original.get("body")),
                     null,
                     (String) original.get("emoji_color")),
-                s.exists("attachments where post_id=?", id));
-        s.update("update posts set forwarded=true where id=?", next);
+                s.exists("attachments where post_id=?", id),
+                true);
         if (!s.exists("attachments where post_id=?", next))
           for (var file : s.rows("select * from attachments where post_id=?", id))
             s.update(

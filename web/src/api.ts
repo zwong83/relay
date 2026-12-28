@@ -13,12 +13,19 @@ export type Device = { id: string; label: string; last_used: number; present: bo
 export type Invite = { room: string; title: string; inviter: string; expires: number }
 export type Info = { support: string; local: boolean }
 export type Lookup = Profile & { state: Thread['state'] }
+export type Reaction = {
+  emoji: string
+  color?: string | null
+  users: { handle: string; name: string }[]
+}
 export type Message = {
   id: number
   name: string
   author: string
   requestId: string
   body: string
+  emojiColor?: string | null
+  reactions?: Reaction[]
   time: number
   editedAt?: number
   recalled?: boolean
@@ -55,7 +62,13 @@ export type Inbox = {
   invites: Invite[]
   restricted?: boolean
 }
-export type Send = { requestId: string; body: string; replyId?: number; files?: boolean }
+export type Send = {
+  requestId: string
+  body: string
+  replyId?: number
+  files?: boolean
+  emojiColor?: string
+}
 export const unread = (thread: Thread) => thread.unread
 
 export class Rejected extends Error {}

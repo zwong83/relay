@@ -41,6 +41,8 @@ import './floating.css'
 import './messages.css'
 import './groups.css'
 import { GroupDetails } from './group-details'
+import { WordEmoji } from './emoji'
+import { EmojiButton, ReactionBar, ReactionNames, type Emoji } from './reactions'
 import { GroupAccess, groupKey, Visibility, visibilityLabel } from './group-access'
 import {
   MessageActions,
@@ -506,6 +508,11 @@ function Conversation({
   const [selected, setSelected] = useState<number[]>([])
   const [forwarding, setForwarding] = useState<number[]>()
   const [acting, setActing] = useState(false)
+  const [reacting, setReacting] = useState(false)
+  const [reactionId, setReactionId] = useState<number>()
+  const reactionMessage = combined.find((m) => m.id === reactionId && !m.recalled)
+  const [word, setWord] = useState<{ emoji: string; color: string }>()
+  const badge = retry?.emojiColor ? { emoji: retry.body, color: retry.emojiColor } : word
   const imageInput = useRef<HTMLInputElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const folderInput = useRef<HTMLInputElement>(null)
@@ -521,9 +528,23 @@ function Conversation({
   async function clearSubmission() {
     if (retry?.files) void pendingFiles(retry.requestId, null).catch(() => {})
     pending(null)
-    edit('')
+    if (badge) setWord(undefined)
+    else edit('')
     setFiles([])
     setReply(undefined)
+  }
+  async function toggleReaction(id: number, { emoji, color }: Emoji) {
+    if (reacting || state !== 'connected') return
+    setReacting(true)
+    setError('')
+    try {
+      await call('threads/' + peer + '/messages/' + id + '/reactions', { emoji, color })
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      await refresh()
+      setReacting(false)
+    }
   }
   function stageFiles(list: FileList | null) {
     if (!list) return
@@ -663,6 +684,28 @@ function Conversation({
     sessionStorage.setItem(key, value)
     setDraft(value)
   }
+  function changeText(value: string) {
+    if (editing) setEditBody(value)
+    else {
+      edit(value)
+      typing.change(value)
+    }
+  }
+  function insertEmoji({ emoji, color }: Emoji) {
+    const input = messageInput.current
+    if (!input || input.readOnly) return
+    if (color) {
+      setWord({ emoji, color })
+      return
+    }
+    const { selectionStart, selectionEnd, value } = input
+    changeText(value.slice(0, selectionStart) + emoji + value.slice(selectionEnd))
+    const caret = selectionStart + emoji.length
+    requestAnimationFrame(() => {
+      input.focus()
+      input.setSelectionRange(caret, caret)
+    })
+  }
   function pending(value: Send | null) {
     sessionStorage.setItem(key + '.retry', JSON.stringify(value))
     setRetry(value)
@@ -672,6 +715,11 @@ function Conversation({
       void clearSubmission()
     }
   }, [messages, retry])
+  useLayoutEffect(() => {
+    // Reactions can change the height of an existing message without a new ID.
+    const el = scroll.current
+    if (el && bottom.current) el.scrollTop = el.scrollHeight
+  }, [messages, history])
   useEffect(() => {
     const el = scroll.current
     if (!el || !last) return
@@ -728,11 +776,12 @@ function Conversation({
       if (await perform([editing.id], 'edit', editBody)) setEditing(undefined)
       return
     }
-    if (!retry && !draft.trim() && !files.length) return
+    if (!retry && !badge && !draft.trim() && !files.length) return
     typing.stop()
     setReceipt('')
     const input: Send = retry ?? {
-      body: draft,
+      body: badge?.emoji ?? draft,
+      emojiColor: badge?.color,
       requestId: crypto.randomUUID(),
       replyId: reply?.id,
       files: files.length > 0,
@@ -819,6 +868,11 @@ function Conversation({
         </button>
       </header>
       {calls.panel}
+      {reactionMessage && (
+        <Modal title="Reactions" close={() => setReactionId(undefined)}>
+          <ReactionNames reactions={reactionMessage.reactions ?? []} />
+        </Modal>
+      )}
       {!!thread.pinnedMessages?.length && (
         <details
           className="pinned-messages disclosure"
@@ -857,7 +911,11 @@ function Conversation({
           <p>
             <strong>{pinnedPreview.name}</strong> · {when(pinnedPreview.time)}
           </p>
-          {pinnedPreview.body && <MessageBody body={pinnedPreview.body} />}
+          {pinnedPreview.emojiColor ? (
+            <WordEmoji emoji={pinnedPreview.body} color={pinnedPreview.emojiColor} />
+          ) : (
+            pinnedPreview.body && <MessageBody body={pinnedPreview.body} />
+          )}
           <MessageAttachments message={pinnedPreview} peer={peer} fail={setError} />
           <button
             onClick={() => {
@@ -962,66 +1020,90 @@ function Conversation({
                   (selected.includes(m.id) ? ' selected' : '')
                 }
               >
-                {selected.length > 0 && (
-                  <input
-                    className="message-select"
-                    type="checkbox"
-                    aria-label={'Select message ' + m.id}
-                    checked={selected.includes(m.id)}
-                    disabled={!selected.includes(m.id) && selected.length >= 100}
-                    onChange={(event) =>
-                      setSelected(
-                        event.target.checked
-                          ? [...selected, m.id]
-                          : selected.filter((id) => id !== m.id),
-                      )
-                    }
+                <div className="message-row">
+                  {selected.length > 0 && (
+                    <input
+                      className="message-select"
+                      type="checkbox"
+                      aria-label={'Select message ' + m.id}
+                      checked={selected.includes(m.id)}
+                      disabled={!selected.includes(m.id) && selected.length >= 100}
+                      onChange={(event) =>
+                        setSelected(
+                          event.target.checked
+                            ? [...selected, m.id]
+                            : selected.filter((id) => id !== m.id),
+                        )
+                      }
+                    />
+                  )}
+                  {!group && <Avatar name={m.name} image={image} />}
+                  <div className="message-content">
+                    {!group && thread.members && (
+                      <div className="author">
+                        <strong>{mine ? 'You' : m.name}</strong>
+                        <small>{clock.format(m.time)}</small>
+                      </div>
+                    )}
+                    {m.forwarded && !m.recalled && <small className="message-meta">Forwarded</small>}
+                    {m.reply && (
+                      <blockquote className="message-quote">
+                        <strong>{m.reply.name}</strong>
+                        <small>
+                          {m.reply.recalled ? 'Message recalled' : m.reply.body || 'Attachment'}
+                        </small>
+                      </blockquote>
+                    )}
+                    {m.recalled ? (
+                      <div className="message-recalled">Message recalled</div>
+                    ) : (
+                      <>
+                        {m.emojiColor ? (
+                          <WordEmoji emoji={m.body} color={m.emojiColor} />
+                        ) : (
+                          m.body && <MessageBody body={m.body} />
+                        )}
+                        <MessageAttachments message={m} peer={peer} fail={setError} />
+                      </>
+                    )}
+                    {(!!m.editedAt || m.pinned) && (
+                      <small className="message-meta">
+                        {m.pinned && (
+                          <>
+                            <Pin /> Pinned ·{' '}
+                          </>
+                        )}
+                        {m.editedAt ? 'Edited · ' : ''}
+                        {clock.format(m.time)}
+                      </small>
+                    )}
+                  </div>
+                  {!thread.members && !group && <time>{clock.format(m.time)}</time>}
+                  <div className="message-controls">
+                    {!m.recalled && state === 'connected' && !selected.length && (
+                      <EmojiButton
+                        mode="react"
+                        disabled={reacting}
+                        onPick={(emoji) => toggleReaction(m.id, emoji)}
+                      />
+                    )}
+                    <MessageActions
+                      message={m}
+                      mine={mine}
+                      connected={state === 'connected'}
+                      run={(action) => command(m, action)}
+                    />
+                  </div>
+                </div>
+                {!m.recalled && !!m.reactions?.length && (
+                  <ReactionBar
+                    reactions={m.reactions}
+                    me={me}
+                    disabled={state !== 'connected' || reacting}
+                    toggle={(emoji) => toggleReaction(m.id, emoji)}
+                    showNames={() => setReactionId(m.id)}
                   />
                 )}
-                {!group && <Avatar name={m.name} image={image} />}
-                <div className="message-content">
-                  {!group && thread.members && (
-                    <div className="author">
-                      <strong>{mine ? 'You' : m.name}</strong>
-                      <small>{clock.format(m.time)}</small>
-                    </div>
-                  )}
-                  {m.forwarded && !m.recalled && <small className="message-meta">Forwarded</small>}
-                  {m.reply && (
-                    <blockquote className="message-quote">
-                      <strong>{m.reply.name}</strong>
-                      <small>
-                        {m.reply.recalled ? 'Message recalled' : m.reply.body || 'Attachment'}
-                      </small>
-                    </blockquote>
-                  )}
-                  {m.recalled ? (
-                    <div className="message-recalled">Message recalled</div>
-                  ) : (
-                    <>
-                      {m.body && <MessageBody body={m.body} />}
-                      <MessageAttachments message={m} peer={peer} fail={setError} />
-                    </>
-                  )}
-                  {(!!m.editedAt || m.pinned) && (
-                    <small className="message-meta">
-                      {m.pinned && (
-                        <>
-                          <Pin /> Pinned ·{' '}
-                        </>
-                      )}
-                      {m.editedAt ? 'Edited · ' : ''}
-                      {clock.format(m.time)}
-                    </small>
-                  )}
-                </div>
-                {!thread.members && !group && <time>{clock.format(m.time)}</time>}
-                <MessageActions
-                  message={m}
-                  mine={mine}
-                  connected={state === 'connected'}
-                  run={(action) => command(m, action)}
-                />
               </article>
             </div>
           )
@@ -1144,18 +1226,18 @@ function Conversation({
             )}
             <form
               onDragOver={(event) => {
-                if (!busy && !retry && !editing) event.preventDefault()
+                if (!busy && !retry && !editing && !badge) event.preventDefault()
               }}
               onDrop={(event) => {
                 event.preventDefault()
-                if (!busy && !retry && !editing) stageFiles(event.dataTransfer.files)
+                if (!busy && !retry && !editing && !badge) stageFiles(event.dataTransfer.files)
               }}
               onSubmit={(e) => {
                 e.preventDefault()
                 void send()
               }}
             >
-              {!editing && (
+              {!editing && !badge && (
                 <details className="attachment-picker" ref={attachmentMenu}>
                   <summary aria-label="Add attachment" title="Add attachment">
                     <Paperclip />
@@ -1188,7 +1270,19 @@ function Conversation({
                   </div>
                 </details>
               )}
-              {ticket(editing ? editBody : draft) && !editing ? (
+              {badge && !editing ? (
+                <div className="staged">
+                  <WordEmoji {...badge} />
+                  <button
+                    type="button"
+                    aria-label="Remove custom emoji"
+                    disabled={busy || !!retry}
+                    onClick={() => setWord(undefined)}
+                  >
+                    <X />
+                  </button>
+                </div>
+              ) : ticket(draft) && !editing ? (
                 <div className="staged">
                   <MessageBody body={draft} />
                   <button
@@ -1222,13 +1316,7 @@ function Conversation({
                     rows={1}
                     placeholder={'Message ' + thread.title + '…'}
                     value={editing ? editBody : draft}
-                    onChange={(e) => {
-                      if (editing) setEditBody(e.target.value)
-                      else {
-                        edit(e.target.value)
-                        typing.change(e.target.value)
-                      }
-                    }}
+                    onChange={(e) => changeText(e.target.value)}
                     onPaste={(event) => {
                       if (event.clipboardData.files.length && !busy && !retry && !editing) {
                         event.preventDefault()
@@ -1244,6 +1332,12 @@ function Conversation({
                       }
                     }}
                   />
+                  <EmojiButton
+                    mode="compose"
+                    disabled={busy || !!retry || acting}
+                    allowCustom={!editing && !files.length}
+                    onPick={insertEmoji}
+                  />
                 </>
               )}
               <button
@@ -1252,7 +1346,7 @@ function Conversation({
                 disabled={
                   (editing
                     ? !editBody.trim() && !editing.attachments?.length
-                    : !retry && !draft.trim() && !files.length) ||
+                    : !retry && !badge && !draft.trim() && !files.length) ||
                   busy ||
                   checking ||
                   acting

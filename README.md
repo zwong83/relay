@@ -9,6 +9,7 @@ An invite-based messaging app built with React, Java and Elixir. Relay supports 
 - Persistent direct and group messages, paginated history, private unread positions and per-tab drafts
 - Retry of an uncertain submission without duplicate messages
 - Message replies, edits, recall for everyone, forwarding, copying and multiple selection
+- Emoji in messages, reusable custom word badges and live reactions with counts and names
 - Private message pins and deletion for yourself, independent of conversation pins
 - Persistent image previews and downloadable file and folder attachments (up to 100 files, 10 MB per file and 25 MB per message)
 - Group photos, invitation links and cards, join requests, membership-scoped history, ownership transfers and read-only archives
@@ -33,7 +34,13 @@ The browser reads an inbox snapshot from the API. After a database transaction c
 
 Each inbox thread includes its latest 50 messages; older history is loaded in pages of 50. A group member can read messages sent after the start of their current membership period. Leaving or removal ends access, and rejoining starts a new period.
 
-The API encrypts message bodies, attachment contents, and support evidence and outcomes before database storage using `RELAY_CONTENT_KEY`. The API needs the same key after every restart to read that content. Call media travels between browsers; call signaling and typing presence are held in API memory. Calls currently use no configured STUN/TURN servers, so connectivity depends on the browsers' network paths.
+The API encrypts message bodies, attachment contents, reaction text, saved emoji text, and support evidence and outcomes before database storage using `RELAY_CONTENT_KEY`. The API needs the same key after every restart to read that content. Call media travels between browsers. The API keeps call signaling and typing presence in memory. Calls currently use no configured STUN/TURN servers, so connectivity depends on the browsers' network paths.
+
+## Emoji and reactions
+
+Select **Insert emoji** in the composer to add emoji at the cursor. To make a colored word badge, choose **Custom → Create emoji**, enter up to 16 characters using letters, numbers and spaces, choose a background color and select **Save emoji**. Saved badges belong to your account. Choose a badge and press **Send** to post it as a standalone message.
+
+In a direct or group chat, select **Add reaction** beside a message to choose an emoji or badge. You can also click an existing reaction to add yours, including a badge someone else created. Each count represents distinct people. Select **Who reacted** to see their names and usernames. Click the same reaction again to remove only yours. The reaction disappears when its count reaches zero.
 
 ## Group access
 

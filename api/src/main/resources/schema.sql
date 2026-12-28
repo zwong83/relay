@@ -70,6 +70,21 @@ alter table posts add column if not exists edited_at bigint not null default 0;
 alter table posts add column if not exists recalled boolean not null default false;
 alter table posts add column if not exists reply_id bigint;
 alter table posts add column if not exists forwarded boolean not null default false;
+alter table posts add column if not exists emoji_color varchar(7);
+create table if not exists custom_emoji (
+  id bigint generated always as identity primary key,
+  owner_id varchar(30) not null references accounts on delete cascade,
+  emoji text not null, color varchar(7) not null
+);
+create index if not exists custom_emoji_owner on custom_emoji(owner_id,id);
+create table if not exists reactions (
+  id bigint generated always as identity primary key,
+  post_id bigint not null references posts on delete cascade,
+  actor varchar(30) not null references accounts on delete cascade,
+  emoji text not null, color varchar(7)
+);
+create index if not exists reaction_post_actor on reactions(post_id,actor);
+create index if not exists reaction_actor on reactions(actor);
 create table if not exists message_marks (
   reader varchar(30) references accounts, post_id bigint references posts on delete cascade,
   hidden boolean not null default false, pinned boolean not null default false,

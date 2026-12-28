@@ -53,6 +53,8 @@ class Retention {
         id);
     s.update("delete from positions where reader=?", id);
     s.update("delete from message_marks where reader=?", id);
+    s.update("delete from reactions where actor=?", id);
+    s.update("delete from custom_emoji where owner_id=?", id);
     s.update("delete from blocks where holder=? or peer=?", id, id);
     s.update("delete from invitations where invited=? or inviter=?", id, id);
     s.update("delete from join_requests where applicant=?", id);

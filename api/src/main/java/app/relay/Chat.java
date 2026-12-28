@@ -20,13 +20,21 @@ class Chat {
   private final Groups groups;
   private final Contacts contacts;
   private final TypingPresence typing;
+  private final Emoji emoji;
 
-  Chat(Store s, LiveUpdates live, Groups groups, Contacts contacts, TypingPresence typing) {
+  Chat(
+      Store s,
+      LiveUpdates live,
+      Groups groups,
+      Contacts contacts,
+      TypingPresence typing,
+      Emoji emoji) {
     this.s = s;
     this.live = live;
     this.groups = groups;
     this.contacts = contacts;
     this.typing = typing;
+    this.emoji = emoji;
   }
 
   record Attachment(String id, String name, String type, long size) {}
@@ -39,36 +47,37 @@ class Chat {
       String name,
       UUID requestId,
       String body,
+      String emojiColor,
       long time,
       long editedAt,
       boolean recalled,
       boolean pinned,
       boolean forwarded,
       Quote reply,
-      List<Attachment> attachments) {}
+      List<Attachment> attachments,
+      List<Emoji.Reaction> reactions) {}
 
   record Window(String channel, long since, boolean closed) {}
 
-  record Submission(UUID requestId, String body, Long replyId) {}
+  record Submission(UUID requestId, String body, Long replyId, String emojiColor) {}
 
   record TypingInput(UUID clientId, Boolean active) {}
 
   record Typist(String handle, String name, long ttl) {}
 
-  private Window typingAccess(String me, String peer) {
-    var w = access(me, peer, false);
+  private void requireMessaging(String me, String peer, Window w) {
     check(!w.closed, "This group is archived.");
     if (!peer.startsWith("g-")) {
       s.active(peer);
       check(s.connected(me, peer) && !s.blocked(me, peer), "Messaging unavailable.");
     }
-    return w;
   }
 
   @PostMapping("/threads/{peer}/typing")
   void typing(@PathVariable String peer, @RequestBody TypingInput input) {
     var me = s.me();
-    var w = typingAccess(me, peer);
+    var w = access(me, peer, false);
+    requireMessaging(me, peer, w);
     check(input.clientId != null && input.active != null, "Typing identity required.");
     long period =
         peer.startsWith("g-")
@@ -90,7 +99,8 @@ class Chat {
   @GetMapping("/threads/{peer}/typing")
   List<Typist> typists(@PathVariable String peer) {
     var me = s.me();
-    var w = typingAccess(me, peer);
+    var w = access(me, peer, false);
+    requireMessaging(me, peer, w);
     var result = new TreeMap<String, Typist>();
     typing
         .current(w.channel)
@@ -145,7 +155,15 @@ and a.suspended_until<=? and d.last_used>?
     return new Window(channel(me, peer), 0, false);
   }
 
-  private Entry entry(Map<String, Object> row, String me, Window w) {
+  private List<Entry> entries(List<Map<String, Object>> rows, String me, Window w) {
+    var reactions = emoji.forPosts(rows.stream().map(row -> (Long) row.get("id")).toList());
+    return rows.stream()
+        .map(row -> entry(row, me, w, reactions.getOrDefault(row.get("id"), List.of())))
+        .toList();
+  }
+
+  private Entry entry(
+      Map<String, Object> row, String me, Window w, List<Emoji.Reaction> reactions) {
     long id = ((Number) row.get("id")).longValue();
     boolean recalled = (boolean) row.get("recalled");
     Quote quote = null;
@@ -187,13 +205,15 @@ and a.suspended_until<=? and d.last_used>?
         (String) row.get("display_name"),
         UUID.fromString((String) row.get("request_id")),
         recalled ? "" : s.content.decrypt((String) row.get("body")),
+        recalled ? null : (String) row.get("emoji_color"),
         ((Number) row.get("sent_at")).longValue(),
         ((Number) row.get("edited_at")).longValue(),
         recalled,
         s.exists("message_marks where reader=? and post_id=? and pinned and not hidden", me, id),
         (boolean) row.get("forwarded"),
         recalled ? null : quote,
-        files);
+        files,
+        recalled ? List.of() : reactions);
   }
 
   List<Entry> page(Window w, long before, String me) {
@@ -210,7 +230,7 @@ order by id desc limit 50
             before,
             me);
     Collections.reverse(rows);
-    return rows.stream().map(row -> entry(row, me, w)).toList();
+    return entries(rows, me, w);
   }
 
   @GetMapping("/threads/{peer}")
@@ -233,18 +253,17 @@ order by id desc limit 50
     view.put("messages", messages);
     view.put(
         "pinnedMessages",
-        s
-            .rows(
+        entries(
+            s.rows(
                 "select p.*,a.display_name from posts p join accounts a on p.author=a.handle join"
                     + " message_marks m on m.post_id=p.id where m.reader=? and m.pinned and not"
                     + " m.hidden and not p.recalled and p.channel=? and p.id>? order by p.id desc"
                     + " limit 100",
                 me,
                 w.channel,
-                w.since)
-            .stream()
-            .map(row -> entry(row, me, w))
-            .toList());
+                w.since),
+            me,
+            w));
     view.put(
         "unread",
         s.db.queryForObject(
@@ -366,6 +385,10 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
     String me = s.me();
     check(input.body != null, "Message text required.");
     field(input.body, 4000, !files);
+    if (input.emojiColor != null) {
+      var badge = new Emoji.Symbol(input.body, input.emojiColor).badge();
+      input = new Submission(input.requestId, badge.emoji(), input.replyId, badge.color());
+    }
     check(input.requestId != null, "Message identity required.");
     boolean group = peer.startsWith("g-");
     if (!group) s.lockPeople(me);
@@ -373,7 +396,8 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
     if (group) s.lockPeople(me);
     var previous =
         s.rows(
-            "select id,body,reply_id from posts where channel=? and author=? and request_id=?",
+            "select id,body,reply_id,emoji_color from posts where channel=? and author=? and"
+                + " request_id=?",
             w.channel,
             me,
             input.requestId.toString());
@@ -381,24 +405,23 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
       check(
           (long) previous.getFirst().get("id") > w.since
               && input.body.equals(s.content.decrypt((String) previous.getFirst().get("body")))
+              && Objects.equals(previous.getFirst().get("emoji_color"), input.emojiColor)
               && Objects.equals(previous.getFirst().get("reply_id"), input.replyId),
           "Original submission unavailable.");
       return (long) previous.getFirst().get("id");
     }
-    check(!w.closed, "This group is archived.");
-    if (!group) {
-      s.active(peer);
-      check(s.connected(me, peer) && !s.blocked(me, peer), "Messaging unavailable.");
-    }
+    requireMessaging(me, peer, w);
     if (input.replyId != null) available(me, w, input.replyId, false);
     s.update(
-        "insert into posts(channel,author,request_id,body,sent_at,reply_id) values(?,?,?,?,?,?)",
+        "insert into posts(channel,author,request_id,body,sent_at,reply_id,emoji_color)"
+            + " values(?,?,?,?,?,?,?)",
         w.channel,
         me,
         input.requestId.toString(),
         s.content.encrypt(input.body),
         s.now(),
-        input.replyId);
+        input.replyId,
+        input.emojiColor);
     if (group) groups.broadcast(peer);
     else s.notifyUsers(me, peer);
     return ((Number)
@@ -428,6 +451,26 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
   private void broadcast(String peer, String me) {
     if (peer.startsWith("g-")) groups.broadcast(peer);
     else s.notifyUsers(me, peer);
+  }
+
+  @GetMapping("/emoji")
+  List<Emoji.Symbol> savedEmoji() {
+    return emoji.library(s.me());
+  }
+
+  @PostMapping("/emoji")
+  void saveEmoji(@RequestBody Emoji.Symbol input) {
+    emoji.save(s.me(), input);
+  }
+
+  @PostMapping("/threads/{peer}/messages/{id}/reactions")
+  void react(@PathVariable String peer, @PathVariable long id, @RequestBody Emoji.Symbol input) {
+    var me = s.me();
+    var w = access(me, peer, true);
+    requireMessaging(me, peer, w);
+    available(me, w, id, true);
+    emoji.toggle(id, me, input);
+    broadcast(peer, me);
   }
 
   record MessageAction(String action, String body) {}
@@ -472,10 +515,11 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
       return;
     }
     check(Set.of("edit", "recall").contains(input.action), "Unknown message action.");
-    typingAccess(me, peer);
+    requireMessaging(me, peer, w);
     var row = available(me, w, id, true);
     check(me.equals(row.get("author")), "Only the sender can change this message.");
     if (input.action.equals("edit")) {
+      check(row.get("emoji_color") == null, "Custom emoji cannot be edited.");
       check(input.body != null, "Message text required.");
       field(input.body, 4000, !s.exists("attachments where post_id=?", id));
       s.update(
@@ -485,10 +529,11 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
           id);
     } else {
       s.update(
-          "update posts set body=?,recalled=true,reply_id=null where id=?",
+          "update posts set body=?,recalled=true,reply_id=null,emoji_color=null where id=?",
           s.content.encrypt(""),
           id);
       s.update("delete from attachments where post_id=?", id);
+      s.update("delete from reactions where post_id=?", id);
       s.update("update message_marks set pinned=false where post_id=?", id);
     }
     broadcast(peer, me);
@@ -517,7 +562,7 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
     check(
         input.ids != null && input.ids.size() <= 1000 && !input.ids.contains(null),
         "Choose at most 1000 messages.");
-    var result = new ArrayList<Entry>();
+    var result = new ArrayList<Map<String, Object>>();
     for (long id : new LinkedHashSet<>(input.ids)) {
       var rows =
           s.rows(
@@ -528,9 +573,9 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
               w.channel,
               w.since,
               me);
-      if (!rows.isEmpty()) result.add(entry(rows.getFirst(), me, w));
+      if (!rows.isEmpty()) result.add(rows.getFirst());
     }
-    return result;
+    return entries(result, me, w);
   }
 
   @PostMapping("/threads/{peer}/messages/upload")
@@ -565,7 +610,7 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
             w.channel,
             me,
             requestId.toString());
-    long id = submit(peer, new Submission(requestId, body, replyId), true);
+    long id = submit(peer, new Submission(requestId, body, replyId, null), true);
     var previous = s.rows("select * from attachments where post_id=? order by name,id", id);
     if (existing) {
       var remaining = new ArrayList<>(previous);
@@ -650,7 +695,11 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
         long next =
             submit(
                 destination,
-                new Submission(request, s.content.decrypt((String) original.get("body")), null),
+                new Submission(
+                    request,
+                    s.content.decrypt((String) original.get("body")),
+                    null,
+                    (String) original.get("emoji_color")),
                 s.exists("attachments where post_id=?", id));
         s.update("update posts set forwarded=true where id=?", next);
         if (!s.exists("attachments where post_id=?", next))

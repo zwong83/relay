@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="app.relay.calendar.infrastructure.mapper.CalendarMapper">
+
+  <sql id="contact">
+    peer.deletion=0 and not peer.deleted and peer.suspended_until&lt;=#{now}
+    and exists (select 1 from links l where l.state='connected'
+      and ((l.a=#{actor} and l.b=peer.handle) or (l.b=#{actor} and l.a=peer.handle)))
+    and not exists (select 1 from blocks b where
+      (b.holder=#{actor} and b.peer=peer.handle) or (b.peer=#{actor} and b.holder=peer.handle))
+  </sql>
+
+  <sql id="visibleInvitation">
+    mine.handle=#{actor} and mine.response in ('pending','ignored') and <include refid="contact"/>
+  </sql>
+
+  <select id="availableContacts" resultType="string">
+    select peer.handle from accounts peer where <include refid="contact"/>
+    and peer.handle in (<foreach collection="handles" item="handle" separator=",">#{handle}</foreach>)
+  </select>
+
+  <select id="lockParticipants" resultType="string">
+    select handle from accounts where handle in (<foreach collection="handles" item="handle" separator=",">#{handle}</foreach>) order by handle for update
+  </select>
+
+  <insert id="createEvent">
+    insert into calendar_events(id,organizer,kind,title,description,location,starts_at,ends_at,alert_minutes)
+    values(#{id},#{organizer},#{kind},#{title},#{description},#{location},#{start},#{end},#{alertMinutes})
+  </insert>
+
+  <insert id="addOrganizer">
+    insert into calendar_participants(event_id,handle,response) values(#{eventId},#{handle},'accepted')
+  </insert>
+
+  <insert id="inviteGuests">
+    insert into calendar_participants(event_id,handle,response) values
+    <foreach collection="guests" item="guest" separator=",">(#{eventId},#{guest},'pending')</foreach>
+  </insert>
+
+  <insert id="sendInvitations">
+    insert into posts(channel,author,request_id,body,sent_at,meeting_id) values
+    <foreach collection="invitations" item="post" separator=",">
+      (#{post.channel},#{post.author},#{post.requestId},#{post.body},#{post.sentAt},#{post.eventId})
+    </foreach>
+  </insert>
+
+  <select id="recipients" resultType="string">
+    select handle from calendar_participants where event_id=#{eventId} and response&lt;&gt;'rejected'
+  </select>
+
+  <select id="lockOwnEvent" resultType="string">
+    select id from calendar_events where id=#{id} and organizer=#{organizer} for update
+  </select>
+
+  <delete id="deleteEvent">
+    delete from calendar_events where id=#{id}
+  </delete>
+
+  <select id="invitation" resultType="string">
+    select e.organizer from calendar_events e join calendar_participants mine on mine.event_id=e.id
+    where e.id=#{id} and mine.handle=#{handle} and mine.response in ('pending','ignored')
+  </select>
+
+  <select id="lockEvent" resultType="string">
+    select id from calendar_events where id=#{id} for update
+  </select>
+
+  <update id="respond">
+    update calendar_participants set response=#{response}
+    where event_id=#{eventId} and handle=#{handle} and response in ('pending','ignored')
+  </update>
+
+  <select id="isContact" resultType="boolean">
+    select exists(select 1 from accounts peer where peer.handle=#{peer} and <include refid="contact"/>)
+  </select>
+
+  <select id="meetingCards" resultType="map">
+    select e.id,e.organizer,e.title,e.starts_at,e.ends_at,e.location,p.response
+    from calendar_events e join calendar_participants p on p.event_id=e.id
+    where e.organizer in (#{actor},#{peer}) and p.handle in (#{actor},#{peer}) and p.handle&lt;&gt;e.organizer
+    and e.id in (<foreach collection="ids" item="id" separator=",">#{id}</foreach>)
+  </select>
+
+  <select id="invitationCount" resultType="int">
+    select count(*) from calendar_events e join accounts peer on peer.handle=e.organizer
+      join calendar_participants mine on mine.event_id=e.id
+      where mine.response='pending' and <include refid="visibleInvitation"/>
+  </select>
+
+  <select id="alerts" resultType="app.relay.calendar.model.record.Alert">
+    select e.id,e.title,e.starts_at from calendar_events e
+      join calendar_participants p on e.id=p.event_id
+      where p.handle=#{handle} and p.response='accepted' and e.starts_at&gt;#{now} and e.starts_at&lt;=#{tomorrow}
+      and e.starts_at-e.alert_minutes*60000&lt;=#{now} order by e.starts_at, e.id
+  </select>
+
+  <select id="busyRanges" resultType="app.relay.calendar.model.record.Busy">
+    select e.starts_at,e.ends_at from calendar_events e
+    join calendar_participants p on e.id=p.event_id
+    where p.handle=#{handle} and p.response='accepted' and e.starts_at&lt;#{end} and e.ends_at&gt;#{start}
+    order by e.starts_at
+  </select>
+
+  <select id="conflicts" resultType="string">
+    select distinct p.handle from calendar_events e
+    join calendar_participants p on e.id=p.event_id
+    where p.response='accepted' and e.starts_at&lt;#{end} and e.ends_at&gt;#{start}
+    and p.handle in (<foreach collection="handles" item="handle" separator=",">#{handle}</foreach>)
+  </select>
+
+  <sql id="eventRoster">
+    select e.*, p.handle, p.response, a.display_name, a.avatar
+    from calendar_events e join accounts peer on peer.handle=e.organizer
+    join calendar_participants mine on mine.event_id=e.id
+    join calendar_participants p on p.event_id=e.id
+    join accounts a on a.handle=p.handle
+    where
+  </sql>
+
+  <sql id="eventOrder">
+    order by e.starts_at, e.id, case when p.handle=e.organizer then 0 else 1 end, p.handle
+  </sql>
+
+  <select id="eventDetails" resultType="map">
+    <include refid="eventRoster"/>
+    e.id=#{id} and ((mine.handle=#{actor} and mine.response='accepted') or (<include refid="visibleInvitation"/>))
+    <include refid="eventOrder"/>
+  </select>
+
+  <select id="calendar" resultType="map">
+    <include refid="eventRoster"/>
+    mine.handle=#{actor} and mine.response='accepted' and e.starts_at&lt;#{end} and e.ends_at&gt;#{start}
+    <include refid="eventOrder"/>
+  </select>
+
+  <select id="invitations" resultType="map">
+    <include refid="eventRoster"/>
+    <include refid="visibleInvitation"/>
+    <include refid="eventOrder"/>
+  </select>
+</mapper>

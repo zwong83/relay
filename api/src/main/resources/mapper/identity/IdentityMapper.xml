@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="app.relay.identity.infrastructure.mapper.IdentityMapper">
+
+  <select id="lockCredentials" resultType="string">
+    select secret from accounts where handle=#{handle} and not deleted for update
+  </select>
+
+  <select id="hasAdmission" resultType="boolean">
+    select exists(select 1 from admissions where email=#{email})
+  </select>
+
+  <insert id="admit">
+    insert into admissions values (#{email})
+  </insert>
+
+  <select id="emailTaken" resultType="boolean">
+    select exists(select 1 from accounts where email=#{email})
+  </select>
+
+  <select id="registered" resultType="boolean">
+    select exists(select 1 from accounts where email=#{email} and not deleted)
+  </select>
+
+  <insert id="register">
+    insert into accounts(handle,email,display_name,secret,reviewer,created)
+    values (#{handle},#{email},#{displayName},#{secret},#{reviewer},#{created})
+  </insert>
+
+  <delete id="consumeAdmission">
+    delete from admissions where email=#{email}
+  </delete>
+
+  <select id="lockLogin" resultType="app.relay.identity.model.record.LoginRecord">
+    select handle,secret,deletion,suspended_until from accounts where (handle=#{login} or email=#{login})
+    and not deleted for update
+  </select>
+
+  <delete id="clearInvalidDevices">
+    delete from devices where handle=#{handle} and (last_used&lt;=#{cutoff} or limited&lt;&gt;#{limited})
+  </delete>
+
+  <delete id="clearBrowserSession">
+    delete from devices where token=#{token} and handle=#{handle}
+  </delete>
+
+  <delete id="replaceDevice">
+    delete from devices where handle=#{handle} and id=#{id}
+  </delete>
+
+  <insert id="createDevice">
+    insert into devices values(#{id},#{handle},#{token},#{label},#{now},#{limited})
+  </insert>
+
+  <select id="devices" resultType="map">
+    select id,label,last_used,(token=#{token}) as present from devices where handle=#{handle} order by last_used desc
+  </select>
+
+  <delete id="removeDevice">
+    delete from devices where id=#{id} and handle=#{handle}
+  </delete>
+
+  <select id="sessionOwners" resultType="string">
+    select handle from devices where token=#{token}
+  </select>
+
+  <delete id="logout">
+    delete from devices where token=#{token}
+  </delete>
+
+  <select id="lockByEmail" resultType="string">
+    select handle from accounts where email=#{email} for update
+  </select>
+
+  <update id="changePassword">
+    update accounts set secret=#{secret} where handle=#{handle}
+  </update>
+
+  <delete id="clearProofs">
+    delete from proofs where holder=#{handle} or email=(select email from accounts where handle=#{handle})
+  </delete>
+
+  <update id="clearRecovery">
+    update tickets set proposed_email=null where reporter=#{handle} and kind='Recovery'
+  </update>
+
+  <update id="changeEmail">
+    update accounts set email=#{email} where handle=#{handle}
+  </update>
+
+  <update id="updateProfile">
+    update accounts set display_name=#{displayName},bio=#{bio} where handle=#{handle}
+  </update>
+
+  <update id="setStatus">
+    update accounts set status=#{status} where handle=#{handle} and status&lt;&gt;#{status}
+  </update>
+
+  <select id="statusRecipients" resultType="string">
+    select handle from accounts where handle=#{handle}
+    union
+    select case when a=#{handle} then b else a end from links
+    where state='connected' and (a=#{handle} or b=#{handle})
+    union
+    select p.member_id from participants mine join participants p on p.room=mine.room
+    join rooms r on r.id=mine.room
+    where mine.member_id=#{handle} and mine.ended is null and p.ended is null
+      and (r.closed=0 or r.closed&gt;#{cutoff})
+  </select>
+
+  <update id="setAvatar">
+    update accounts set avatar=#{avatar} where handle=#{handle}
+  </update>
+
+  <select id="ownsActiveRoom" resultType="boolean">
+    select exists(select 1 from rooms where owner_id=#{handle} and closed=0)
+  </select>
+
+  <update id="scheduleDeletion">
+    update accounts set deletion=#{expires} where handle=#{handle}
+  </update>
+
+  <update id="clearProposals">
+    update tickets set proposed_email=null where reporter=#{handle}
+  </update>
+
+  <update id="restore">
+    update accounts set deletion=0 where email=#{email} and deletion&gt;#{now} and not deleted
+  </update>
+</mapper>

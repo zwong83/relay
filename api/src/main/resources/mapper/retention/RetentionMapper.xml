@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="app.relay.retention.infrastructure.mapper.RetentionMapper">
+
+  <delete id="expireProofs">
+    delete from proofs where expires&lt;=#{now}
+  </delete>
+
+  <delete id="expireSessions">
+    delete from devices where last_used&lt;=#{cutoff}
+  </delete>
+
+  <delete id="expireInvitations">
+    delete from invitations where expires&lt;=#{now}
+  </delete>
+
+  <delete id="purgeTrail">
+    delete from trail where (auth and at_ms&lt;=#{authCutoff}) or at_ms&lt;=#{cutoff}
+  </delete>
+
+  <delete id="purgeTickets">
+    delete from tickets where closed&lt;=#{cutoff}
+  </delete>
+
+  <select id="lockExpiredArchives" resultType="string">
+    select id from rooms where closed&gt;0 and closed&lt;=#{cutoff} for update
+  </select>
+
+  <delete id="deletePosts">
+    delete from posts where channel=#{channel}
+  </delete>
+
+  <delete id="deletePositions">
+    delete from positions where channel=#{channel}
+  </delete>
+
+  <delete id="deleteRoom">
+    delete from rooms where id=#{id}
+  </delete>
+
+  <select id="lockExpiredAccounts" resultType="string">
+    select handle from accounts where deletion&gt;0 and deletion&lt;=#{now} and not deleted for update
+  </select>
+
+  <insert id="createTombstone">
+    insert into accounts(handle,display_name,deleted,created) values(#{tomb},'Deleted User',true,0)
+  </insert>
+
+  <delete id="deleteProofs">
+    delete from proofs where holder=#{handle} or email=(select email from accounts where handle=#{handle})
+  </delete>
+
+  <delete id="deleteReadPositions">
+    delete from positions where reader=#{handle}
+  </delete>
+
+  <delete id="deleteMarks">
+    delete from message_marks where reader=#{handle}
+  </delete>
+
+  <delete id="deleteReactions">
+    delete from reactions where actor=#{handle}
+  </delete>
+
+  <delete id="deleteEmoji">
+    delete from custom_emoji where owner_id=#{handle}
+  </delete>
+
+  <delete id="deleteBlocks">
+    delete from blocks where holder=#{handle} or peer=#{handle}
+  </delete>
+
+  <delete id="deleteInvitations">
+    delete from invitations where invited=#{handle} or inviter=#{handle}
+  </delete>
+
+  <delete id="deleteJoinRequests">
+    delete from join_requests where applicant=#{handle}
+  </delete>
+
+  <update id="removeSuccessor">
+    update rooms set successor=null where successor=#{handle}
+  </update>
+
+  <update id="anonymizeOwnership">
+    update rooms set owner_id=#{tomb} where owner_id=#{handle} and closed&gt;0
+  </update>
+
+  <update id="anonymizeMembership">
+    update participants set member_id=#{tomb},ended=coalesce(ended,#{now}) where member_id=#{handle}
+  </update>
+
+  <update id="anonymizeReports">
+    update tickets set reporter=#{tomb},proposed_email=null where reporter=#{handle}
+  </update>
+
+  <update id="anonymizeTargets">
+    update tickets set target=#{tomb} where target=#{handle}
+  </update>
+
+  <update id="releaseAssignments">
+    update tickets set assignee=null,stage='Submitted' where assignee=#{handle} and stage='Under Review'
+  </update>
+
+  <update id="anonymizeAssignments">
+    update tickets set assignee=#{tomb} where assignee=#{handle}
+  </update>
+
+  <update id="anonymizeTrail">
+    update trail set actor=#{tomb} where actor=#{handle}
+  </update>
+
+  <update id="anonymizeAuthors">
+    update posts set author=#{tomb} where author=#{handle}
+  </update>
+
+  <select id="peers" resultType="string">
+    select case when a=#{handle} then b else a end from links where a=#{handle} or b=#{handle}
+  </select>
+
+  <update id="movePosts">
+    update posts set channel=#{destination} where channel=#{source}
+  </update>
+
+  <update id="movePositions">
+    update positions set channel=#{destination} where channel=#{source}
+  </update>
+
+  <select id="hasPosts" resultType="boolean">
+    select exists(select 1 from posts where channel=#{channel})
+  </select>
+
+  <insert id="insertLink">
+    insert into links(a,b) values(#{first},#{second})
+  </insert>
+
+  <delete id="deleteLinks">
+    delete from links where a=#{handle} or b=#{handle}
+  </delete>
+
+  <delete id="deleteAccount">
+    delete from accounts where handle=#{handle}
+  </delete>
+</mapper>

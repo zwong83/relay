@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="app.relay.identity.infrastructure.mapper.ProofMapper">
+
+  <delete id="clearProofs">
+    delete from proofs where email=#{email} and purpose=#{purpose} and holder=#{holder}
+  </delete>
+
+  <insert id="insertProof">
+    insert into proofs values (#{token},#{purpose},#{email},#{holder},#{expires})
+  </insert>
+
+  <delete id="consumeProof">
+    delete from proofs where token=#{token} and purpose=#{purpose} and email=#{email} and holder=#{holder}
+    and expires&gt;#{now}
+  </delete>
+</mapper>

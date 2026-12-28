@@ -3,8 +3,18 @@ package app.relay;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
+import app.relay.access.application.service.AccessService;
+import app.relay.chat.application.service.MentionService;
+import app.relay.chat.application.service.TypingPresence;
+import app.relay.chat.model.record.Span;
+import app.relay.identity.application.service.IdentityService;
+import app.relay.retention.application.service.RetentionService;
+import app.relay.shared.domain.Keys;
+import app.relay.shared.domain.Rules;
+import app.relay.updates.api.LiveUpdates;
 import com.fasterxml.jackson.databind.*;
 import jakarta.servlet.http.Cookie;
+import java.time.Clock;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.stream.IntStream;
@@ -12,6 +22,7 @@ import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mail.*;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -30,14 +41,26 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 @RecordApplicationEvents
 class ChatTest {
+  @Autowired MentionService mentions;
   @Autowired MockMvc mvc;
   @Autowired ObjectMapper json;
-  @Autowired Store s;
-  @Autowired Identity auth;
-  @Autowired Retention retention;
+  @Autowired JdbcTemplate db;
+  @Autowired AccessService access;
+  @Autowired Clock clock;
+  @Autowired IdentityService auth;
+  @Autowired RetentionService retention;
   @MockitoBean MailSender sender;
   static final String PASS = "Long test phrase mango blossom 9!";
   static final String A = "alf", B = "ben", C = "cam";
+
+  private boolean exists(String clause, Object... args) {
+    return Boolean.TRUE.equals(
+        db.queryForObject("select exists(select 1 from " + clause + ")", Boolean.class, args));
+  }
+
+  private List<String> strings(String sql, Object... args) {
+    return db.queryForList(sql, String.class, args);
+  }
 
   @BeforeEach
   void users() {
@@ -52,30 +75,30 @@ class ChatTest {
             "rooms",
             "links",
             "blocks",
-            "accounts")) s.update("delete from " + table);
+            "accounts")) db.update("delete from " + table);
     String secret = auth.password(Map.of("password", PASS, "confirm", PASS));
     for (String user : List.of(A, B, C)) {
-      s.update(
+      db.update(
           "insert into accounts(handle,email,secret,display_name,created,reviewer)"
               + " values(?,?,?,?,?,?)",
           user,
           user + "@relay.test",
           secret,
           user,
-          s.now(),
+          clock.millis(),
           user.equals(C));
       device(user, user);
     }
   }
 
   void device(String user, String token) {
-    s.update(
+    db.update(
         "insert into devices values(?,?,?,?,?,false)",
         token,
         user,
-        Store.hash(token),
+        Keys.hash(token),
         "Browser",
-        s.now());
+        clock.millis());
   }
 
   JsonNode api(String me, String path, Object input, int expected) throws Exception {
@@ -137,7 +160,7 @@ class ChatTest {
     String id = postAs(A, "calendar/events", activity).get("id").asText();
     assertSingleUpdate(events, A);
     postAs(A, "calendar/events", plan("leave", JAN2 - HOUR, JAN2 + HOUR));
-    postAs(A, "calendar/events", plan("holiday", JAN2 + Store.DAY, JAN2 + Store.DAY + HOUR));
+    postAs(A, "calendar/events", plan("holiday", JAN2 + Rules.DAY, JAN2 + Rules.DAY + HOUR));
     var days = api(A, JANUARY, null, 200);
     assertEquals(3, days.size());
     assertEquals("holiday", days.at("/0/kind").asText());
@@ -290,7 +313,7 @@ class ChatTest {
     assertEquals(id, api(B, JANUARY, null, 200).at("/1/id").asText());
     postAs(A, "calendar/events/" + id + "/cancel", Map.of());
     assertEquals(1, api(B, JANUARY, null, 200).size());
-    s.update("update accounts set deletion=? where handle=?", s.now() - 1, A);
+    db.update("update accounts set deletion=? where handle=?", clock.millis() - 1, A);
     retention.sweep();
     assertEquals(0, api(C, "calendar/invitations", null, 200).size());
   }
@@ -308,7 +331,7 @@ class ChatTest {
         json.valueToTree(
             List.of(
                 Map.of("start", JAN2, "end", JAN2 + 3 * HOUR),
-                Map.of("start", JAN2 + 23 * HOUR, "end", JAN2 + Store.DAY))),
+                Map.of("start", JAN2 + 23 * HOUR, "end", JAN2 + Rules.DAY))),
         api(A, path, null, 200));
     var holiday =
         api(A, "calendar/availability?peer=ben&date=2031-01-01&zone=Asia/Kuala_Lumpur", null, 200);
@@ -347,7 +370,7 @@ class ChatTest {
   @Test
   void inboxCountsOnlyPendingInvitationsAndDueAcceptedAlerts() throws Exception {
     connect();
-    long soon = s.now() + 300_000;
+    long soon = clock.millis() + 300_000;
     var meeting = plan("meeting", soon, soon + HOUR, B);
     String id = postAs(A, "calendar/events", meeting).get("id").asText();
     var ben = api(B, "inbox", null, 200);
@@ -533,8 +556,8 @@ class ChatTest {
   @Test
   void mentionsDistinguishDottedHandlesAndTheAllUsername() throws Exception {
     assertEquals(
-        List.of(new Mentions.Span(0, 8, true), new Mentions.Span(10, 16, false)),
-        Mentions.spans(
+        List.of(new Span(0, 8, true), new Span(10, 16, false)),
+        mentions.spans(
             "@lee.ann, @{all} @lee.other @lee@email", "lee.ann", Set.of("lee.ann", "all")));
     connect();
     postAs(A, "threads/ben/messages", message("@ben @all"));
@@ -544,7 +567,7 @@ class ChatTest {
   @Test
   void reactionsGroupUsersAndToggleOnlyTheCurrentAccount() throws Exception {
     connect();
-    s.update("update accounts set display_name='Ben Lee' where handle=?", B);
+    db.update("update accounts set display_name='Ben Lee' where handle=?", B);
     long id = postAs(A, "threads/ben/messages", message("Hi 👋")).asLong();
     String path = "/messages/" + id + "/reactions";
     var heart = Map.of("emoji", "❤️");
@@ -797,7 +820,7 @@ class ChatTest {
     }
     var entry = api(B, "inbox", null, 200).at("/threads/0/messages/0");
     assertEquals("project/docs/readme.txt", entry.at("/attachments/0/name").asText());
-    assertEquals(1, s.db.queryForObject("select count(*) from attachments", Integer.class));
+    assertEquals(1, db.queryForObject("select count(*) from attachments", Integer.class));
     String path = "/api/threads/alf/attachments/" + entry.at("/attachments/0/id").asText();
     var response =
         mvc.perform(get(path).header("X-Relay", "1").cookie(new Cookie("relay_session", B)))
@@ -807,7 +830,7 @@ class ChatTest {
     assertArrayEquals(bytes, response.getContentAsByteArray());
     assertEquals("application/octet-stream", response.getContentType());
     assertFalse(
-        s.one("select content from attachments")
+        db.queryForMap("select content from attachments")
             .get("content")
             .toString()
             .contains("Folder content"));
@@ -854,7 +877,7 @@ class ChatTest {
             .andReturn()
             .getResponse()
             .getStatus());
-    assertEquals(1, s.db.queryForObject("select count(*) from attachments", Integer.class));
+    assertEquals(1, db.queryForObject("select count(*) from attachments", Integer.class));
     var invalid = new MockMultipartFile("files", "../secret.txt", "text/plain", bytes);
     assertEquals(
         409,
@@ -930,8 +953,8 @@ class ChatTest {
     postAs(B, "contacts/alf/block", Map.of());
     assertTrue(postAs(A, "calls/status", command).isEmpty());
     api(A, "calls/start", start, 409);
-    assertFalse(s.exists("positions"));
-    assertFalse(s.exists("posts"));
+    assertFalse(exists("positions"));
+    assertFalse(exists("posts"));
   }
 
   @Test
@@ -970,12 +993,12 @@ class ChatTest {
       assertEquals(B, seen.get(0).get("handle").asText());
       assertTrue(api(B, "threads/alf/typing", null, 200).isEmpty());
       api(C, "threads/alf/typing", null, 409);
-      assertFalse(s.exists("posts"));
-      assertFalse(s.exists("positions"));
+      assertFalse(exists("posts"));
+      assertFalse(exists("positions"));
       postAs(B, "threads/alf/typing", Map.of("clientId", client, "active", false));
       assertTrue(api(A, "threads/ben/typing", null, 200).isEmpty());
       postAs(B, "threads/alf/typing", input);
-      s.update("delete from devices where handle=?", B);
+      db.update("delete from devices where handle=?", B);
       assertTrue(api(A, "threads/ben/typing", null, 200).isEmpty());
       device(B, B);
       postAs(B, "contacts/alf/block", Map.of());
@@ -989,7 +1012,7 @@ class ChatTest {
   @Autowired TypingPresence presence;
 
   void newTypingCleanup(UUID client) {
-    presence.update(new TypingPresence.Key("alf:ben", Store.hash(B), client), B, 0, false);
+    presence.update(new TypingPresence.Key("alf:ben", Keys.hash(B), client), B, 0, false);
   }
 
   @Test
@@ -1035,7 +1058,7 @@ class ChatTest {
     var msg = message("receipt test");
     String path = "threads/ben/messages/" + msg.get("requestId");
     assertFalse(api(A, path, null, 200).get("accepted").asBoolean());
-    assertFalse(s.exists("posts where author=?", A));
+    assertFalse(exists("posts where author=?", A));
     postAs(A, "threads/ben/messages", msg);
     assertTrue(api(A, path, null, 200).get("accepted").asBoolean());
     assertFalse(
@@ -1089,19 +1112,19 @@ class ChatTest {
     api("device2", "inbox", null, 401);
     String email = "alf@relay.test";
     var data = Map.of("email", email, "code", "proof", "password", PASS, "confirm", PASS);
-    s.update(
+    db.update(
         "insert into proofs values(?,?,?,?,?)",
-        Store.hash("proof"),
+        Keys.hash("proof"),
         "Reset",
         email,
         "",
-        s.now() - 1);
+        clock.millis() - 1);
     api("new", "auth/reset", data, 409);
-    s.update("update proofs set expires=?", s.now() + 900000);
+    db.update("update proofs set expires=?", clock.millis() + 900000);
     postAs("new", "auth/reset", data);
     api("new", "auth/reset", data, 409);
     api(A, "inbox", null, 401);
-    assertFalse(s.exists("devices where handle=?", A));
+    assertFalse(exists("devices where handle=?", A));
   }
 
   @Test
@@ -1109,13 +1132,13 @@ class ChatTest {
     String next = "new-address@relay.test";
     var data = Map.of("email", next, "current", PASS, "code", "ok");
     api(A, "account/email", data, 409);
-    s.update(
+    db.update(
         "insert into proofs values(?,?,?,?,?)",
-        Store.hash("ok"),
+        Keys.hash("ok"),
         "Email",
         next,
         A,
-        s.now() + 900000);
+        clock.millis() + 900000);
     api(B, "account/email", data, 409);
     postAs(A, "account/email", data);
     assertEquals(next, api(A, "inbox", null, 200).at("/self/email").asText());
@@ -1130,24 +1153,24 @@ class ChatTest {
     postAs(A, "contacts/ben/request", Map.of());
     postAs(B, "contacts/alf/decline", Map.of());
     api(A, "contacts/ben/request", Map.of(), 409);
-    s.update("update links set changed=?", s.now() - Store.DAY * 7);
+    db.update("update links set changed=?", clock.millis() - Rules.DAY * 7);
     postAs(A, "contacts/ben/request", Map.of());
-    s.update("update links set changed=?", s.now() - Store.DAY * 30);
+    db.update("update links set changed=?", clock.millis() - Rules.DAY * 30);
     api(B, "contacts/alf/accept", Map.of(), 409);
     connect();
     postAs(A, "account/delete", Map.of("current", PASS));
     String address = "alf@relay.test";
-    s.update(
+    db.update(
         "insert into proofs values(?,?,?,?,?)",
-        Store.hash("restore"),
+        Keys.hash("restore"),
         "Restore",
         address,
         "",
-        s.now() + 900000);
+        clock.millis() + 900000);
     var proof = Map.of("email", address, "code", "restore");
     postAs("guest", "auth/restore", proof);
     api("guest", "auth/restore", proof, 409);
-    assertTrue(s.connected(A, B));
+    assertTrue(access.connected(A, B));
     api(A, "inbox", null, 401);
   }
 
@@ -1193,8 +1216,11 @@ class ChatTest {
     String path = "groups/" + id + "/";
     String link = "groups/access/" + postAs(A, path + "share", Map.of()).get("key").asText();
     for (String user : List.of("dan", "eve")) {
-      s.update(
-          "insert into accounts(handle,display_name,created) values(?,?,?)", user, user, s.now());
+      db.update(
+          "insert into accounts(handle,display_name,created) values(?,?,?)",
+          user,
+          user,
+          clock.millis());
       device(user, user);
     }
     for (String user : List.of(B, C, "dan", "eve"))
@@ -1225,9 +1251,12 @@ class ChatTest {
     String base = "groups/" + id + "/";
     for (int i = 0; i < 98; i++) {
       var name = "user" + i;
-      s.update(
-          "insert into accounts(handle,display_name,created) values(?,?,?)", name, name, s.now());
-      s.update("insert into participants(room,member_id,since_id) values(?,?,0)", id, name);
+      db.update(
+          "insert into accounts(handle,display_name,created) values(?,?,?)",
+          name,
+          name,
+          clock.millis());
+      db.update("insert into participants(room,member_id,since_id) values(?,?,0)", id, name);
     }
     for (var peer : List.of(B, C)) postAs(A, base + "invite", Map.of("target", peer));
     try (var pool = Executors.newFixedThreadPool(2)) {
@@ -1251,19 +1280,19 @@ class ChatTest {
       for (var f : tasks) results.add(f.get());
       assertEquals(Set.of(200, 409), results);
     }
-    assertEquals(100, s.strings("select member_id from participants where room=?", id).size());
+    assertEquals(100, strings("select member_id from participants where room=?", id).size());
   }
 
   @Test
   void capacityAndExpiry() throws Exception {
     var ids = IntStream.range(0, 999).mapToObj(i -> new Object[] {"user" + i}).toList();
-    s.db.batchUpdate("insert into accounts(handle,display_name,created) values(?,'test',0)", ids);
-    s.db.batchUpdate("insert into links(a,b,state) values('alf',?,'connected')", ids);
+    db.batchUpdate("insert into accounts(handle,display_name,created) values(?,'test',0)", ids);
+    db.batchUpdate("insert into links(a,b,state) values('alf',?,'connected')", ids);
     connect();
     postAs(C, "contacts/alf/request", Map.of());
     api(A, "contacts/cam/accept", Map.of(), 409);
-    assertFalse(s.connected(A, C));
-    assertEquals(1000, s.strings("select b from links where a='alf' and state='connected'").size());
+    assertFalse(access.connected(A, C));
+    assertEquals(1000, strings("select b from links where a='alf' and state='connected'").size());
   }
 
   @Test
@@ -1271,7 +1300,7 @@ class ChatTest {
     connect();
     postAs(A, "threads/ben/messages", message("erase this one"));
     postAs(B, "threads/alf/messages", message("preserve"));
-    var records = s.rows("select * from posts order by id");
+    var records = db.queryForList("select * from posts order by id");
     assertNotEquals("erase this one", records.getFirst().get("body"));
     var receipt =
         postAs(
@@ -1322,7 +1351,7 @@ class ChatTest {
     postAs(B, path + "close", Map.of());
     api(A, thread + "/messages", message("late"), 409);
     assertEquals(2, api(A, thread + "?before=99999", null, 200).size());
-    s.update("update rooms set closed=?", s.now() - 31 * Store.DAY);
+    db.update("update rooms set closed=?", clock.millis() - 31 * Rules.DAY);
     retention.sweep();
     api(A, thread + "?before=99999", null, 409);
   }
@@ -1337,11 +1366,11 @@ class ChatTest {
     api(A, "account/delete", Map.of("current", "wrong"), 409);
     postAs(A, "account/delete", Map.of("current", PASS));
     api(A, "inbox", null, 401);
-    s.update("update accounts set deletion=? where handle=?", s.now() - 1, A);
+    db.update("update accounts set deletion=? where handle=?", clock.millis() - 1, A);
     retention.sweep();
-    assertFalse(s.exists("accounts where handle=?", A));
-    assertFalse(s.exists("custom_emoji where owner_id=?", A));
-    assertFalse(s.exists("reactions where actor=?", A));
+    assertFalse(exists("accounts where handle=?", A));
+    assertFalse(exists("custom_emoji where owner_id=?", A));
+    assertFalse(exists("reactions where actor=?", A));
     var history = api(B, "inbox", null, 200);
     assertEquals("Deleted User", history.at("/threads/0/messages/0/name").asText());
     assertFalse(history.toString().contains("alf"));
@@ -1364,7 +1393,7 @@ class ChatTest {
     api(C, path, decision, 409);
     postAs(C, path, Map.of("action", "contact-owner"));
     postAs(C, path, decision);
-    assertTrue(s.exists("rooms where id=? and owner_id=?", id, B));
+    assertTrue(exists("rooms where id=? and owner_id=?", id, B));
   }
 
   @Test
@@ -1383,19 +1412,19 @@ class ChatTest {
             "evidence",
             "Signed in");
     api(A, "support", claim, 409);
-    s.update(
+    db.update(
         "insert into proofs values(?,?,?,?,?)",
-        Store.hash("proof"),
+        Keys.hash("proof"),
         "Recovery",
         email,
         A,
-        s.now() + 900000);
+        clock.millis() + 900000);
     String path = "support/" + postAs(A, "support", claim).get("ref").asText();
     postAs(C, path, Map.of("action", "claim"));
     api(C, path, Map.of("action", "approve", "outcome", "No verification"), 409);
     postAs(C, path, Map.of("action", "approve", "outcome", "Verified", "verified", "yes"));
     api(A, "inbox", null, 401);
-    assertTrue(s.exists("accounts where handle=? and email=?", A, email));
+    assertTrue(exists("accounts where handle=? and email=?", A, email));
     org.mockito.Mockito.verify(sender)
         .send(
             org.mockito.ArgumentMatchers.argThat(
@@ -1422,15 +1451,15 @@ class ChatTest {
             "action",
             "temporary",
             "until",
-            String.valueOf(s.now() + 900000),
+            String.valueOf(clock.millis() + 900000),
             "outcome",
             "Reviewed"));
     api(B, "inbox", null, 401);
-    s.update("update accounts set suspended_until=0 where handle=?", B);
+    db.update("update accounts set suspended_until=0 where handle=?", B);
     api(B, "inbox", null, 401);
     postAs(C, path, Map.of("action", "close"));
-    s.update("update tickets set closed=?", s.now() - 181 * Store.DAY);
+    db.update("update tickets set closed=?", clock.millis() - 181 * Rules.DAY);
     retention.sweep();
-    assertFalse(s.exists("tickets where ref=?", ref));
+    assertFalse(exists("tickets where ref=?", ref));
   }
 }

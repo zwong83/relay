@@ -25,7 +25,7 @@ An invite-based messaging app built with React, Java and Elixir. Relay supports 
 | Component | Role | Local endpoint |
 | --- | --- | --- |
 | [`web/`](web/) | React 19, TypeScript and Vite; Caddy serves built assets in Docker and proxies API requests and event streams. | `http://127.0.0.1:4310` |
-| [`api/`](api/) | Java 21, Spring Boot 3.5 and JDBC; authentication, access rules, messaging, groups, call signaling, support and scheduled retention. | `127.0.0.1:4311` on the host; internal in the full Docker stack |
+| [`api/`](api/) | Java 21, Spring Boot 3.5 and MyBatis for authentication, access rules, messaging, groups, call signaling, support and scheduled retention. | `127.0.0.1:4311` on the host, internal in the full Docker stack |
 | [`realtime/`](realtime/) | Elixir 1.18, Bandit and Plug; server-sent refresh and typing signals on opaque topics. | `127.0.0.1:4312` |
 | PostgreSQL 16 | Persistent accounts, sessions, contacts, conversations, attachments, read positions and support records. | `127.0.0.1:4313` |
 | Mailpit | Local verification and support email capture. | Web inbox: `http://127.0.0.1:4314`; SMTP: `127.0.0.1:4315` |
@@ -36,6 +36,22 @@ The browser reads an inbox snapshot from the API. After a database transaction c
 Each inbox thread includes its latest 50 messages; older history is loaded in pages of 50. A group member can read messages sent after the start of their current membership period. Leaving or removal ends access, and rejoining starts a new period.
 
 The API encrypts message bodies, attachment contents, reaction text, saved emoji text, and support evidence and outcomes before database storage using `RELAY_CONTENT_KEY`. The API needs the same key after every restart to read that content. Call media travels between browsers. The API keeps call signaling and typing presence in memory. Calls currently use no configured STUN/TURN servers, so connectivity depends on the browsers' network paths.
+
+### Java API layout
+
+Start with the feature under [`app.relay`](api/src/main/java/app/relay). For example, sending a message follows this path through [`chat`](api/src/main/java/app/relay/chat).
+
+```text
+controller/ChatController
+  → application/service/ChatService → application/service/impl/ChatServiceImpl
+    → domain/repository/ChatRepository
+      → infrastructure/repository/impl/ChatRepositoryImpl
+        → infrastructure/mapper/ChatMapper → resources/mapper/chat/ChatMapper.xml
+```
+
+Controllers bind HTTP input and format responses. Services own authorization, business rules and transaction boundaries. Repository interfaces describe the operations a feature needs. Their implementations call MyBatis mappers, with parameterized SQL in [`resources/mapper/<feature>`](api/src/main/resources/mapper). Keep feature records under `model/record` and expose narrow interfaces under `api` for other features, such as [`MeetingQueries`](api/src/main/java/app/relay/calendar/api/MeetingQueries.java) for the chat inbox.
+
+The inbox uses repeatable-read isolation. Write operations acquire row locks inside the service transaction. The [live update adapter](api/src/main/java/app/relay/updates/infrastructure/HttpLiveUpdates.java) sends signals after commit. [ArchitectureTest](api/src/test/java/app/relay/ArchitectureTest.java) checks constructor dependencies and the correspondence between mapper methods and XML statements.
 
 ## Calendars and meetings
 

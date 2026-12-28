@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="app.relay.groups.infrastructure.mapper.GroupMapper">
+
+  <insert id="createRoom">
+    insert into rooms(id,title,description,owner_id,visibility)
+    values(#{id},#{title},#{description},#{owner},#{visibility})
+  </insert>
+
+  <delete id="removeRequest">
+    delete from join_requests where room=#{room} and applicant=#{applicant}
+  </delete>
+
+  <delete id="removeInvitation">
+    delete from invitations where room=#{room} and invited=#{invited}
+  </delete>
+
+  <insert id="joinRoom">
+    insert into participants(room,member_id,since_id)
+      values(#{room},#{member},(select coalesce(max(id),0) from posts where channel=#{room}))
+  </insert>
+
+  <select id="isOwner" resultType="boolean">
+    select exists(select 1 from rooms where id=#{room} and owner_id=#{owner} and closed=0)
+  </select>
+
+  <update id="setAvatar">
+    update rooms set avatar=#{image} where id=#{room} and owner_id=#{owner} and closed=0
+  </update>
+
+  <select id="lockShareKey" resultType="map">
+    select share_key from rooms where id=#{room} and closed=0 for update
+  </select>
+
+  <update id="setShareKey">
+    update rooms set share_key=#{key} where id=#{room}
+  </update>
+
+  <select id="preview" resultType="map">
+    select id,title,description,avatar,visibility,owner_id from rooms where share_key=#{key} and closed=0
+  </select>
+
+  <select id="hasRequest" resultType="boolean">
+    select exists(select 1 from join_requests where room=#{room} and applicant=#{applicant})
+  </select>
+
+  <select id="lockSharedRoom" resultType="map">
+    select id,owner_id,visibility from rooms where share_key=#{key} and closed=0 for update
+  </select>
+
+  <insert id="requestAccess">
+    insert into join_requests values(#{room},#{applicant},#{now})
+  </insert>
+
+  <select id="members" resultType="string">
+    select member_id from participants where room=#{room} and ended is null
+  </select>
+
+  <select id="isMember" resultType="boolean">
+    select exists(select 1 from participants where room=#{room} and member_id=#{member} and ended is null)
+  </select>
+
+  <select id="invitees" resultType="string">
+    select invited from invitations where room=#{room}
+  </select>
+
+  <update id="transferOwnership">
+    update rooms set owner_id=#{owner},successor=null where id=#{room}
+  </update>
+
+  <update id="clearAdmin">
+    update participants set is_admin=false where room=#{room} and member_id=#{member}
+  </update>
+
+  <delete id="clearInvitations">
+    delete from invitations where room=#{room}
+  </delete>
+
+  <select id="lockRoom" resultType="map">
+    select * from rooms where id=#{room} and closed=0 for update
+  </select>
+
+  <delete id="consumeInvitation">
+    delete from invitations where room=#{room} and invited=#{invited} and expires&gt;#{now} and inviter=#{inviter}
+  </delete>
+
+  <select id="isAdmin" resultType="boolean">
+    select exists(select 1 from participants where room=#{room} and member_id=#{member} and ended is null
+    and is_admin)
+  </select>
+
+  <update id="updateProfile">
+    update rooms set title=#{title},description=#{description},visibility=#{visibility} where id=#{room}
+  </update>
+
+  <update id="clearAvatar">
+    update rooms set avatar='' where id=#{room}
+  </update>
+
+  <update id="resetShareKey">
+    update rooms set share_key=null where id=#{room}
+  </update>
+
+  <select id="admins" resultType="string">
+    select member_id from participants where room=#{room} and ended is null and is_admin
+  </select>
+
+  <update id="setAdmin">
+    update participants set is_admin=#{promote} where room=#{room} and member_id=#{member} and ended is null
+  </update>
+
+  <delete id="expireInvitation">
+    delete from invitations where room=#{room} and invited=#{invited} and expires&lt;=#{now}
+  </delete>
+
+  <select id="hasInvitation" resultType="boolean">
+    select exists(select 1 from invitations where room=#{room} and invited=#{invited})
+  </select>
+
+  <insert id="invite">
+    insert into invitations values(#{room},#{invited},#{inviter},#{expires})
+  </insert>
+
+  <update id="setSuccessor">
+    update rooms set successor=#{successor} where id=#{room}
+  </update>
+
+  <update id="clearSuccessor">
+    update rooms set successor=null where id=#{room}
+  </update>
+
+  <update id="endMembership">
+    update participants set ended=#{now} where room=#{room} and member_id=#{member} and ended is null
+  </update>
+
+  <update id="removeSuccessor">
+    update rooms set successor=null where id=#{room} and successor=#{successor}
+  </update>
+
+  <delete id="deletePosition">
+    delete from positions where reader=#{reader} and channel=#{room}
+  </delete>
+
+  <update id="closeRoom">
+    update rooms set closed=#{now},successor=null where id=#{room}
+  </update>
+
+  <delete id="clearRequests">
+    delete from join_requests where room=#{room}
+  </delete>
+</mapper>

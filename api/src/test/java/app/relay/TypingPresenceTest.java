@@ -3,6 +3,8 @@ package app.relay;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import app.relay.chat.application.service.TypingPresence;
+import java.time.Clock;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
@@ -10,10 +12,10 @@ import org.junit.jupiter.api.Test;
 class TypingPresenceTest {
   @Test
   void expiresWithoutPersistingAndSeparatesTabsAndConversations() {
-    Store store = mock(Store.class);
+    Clock clock = mock(Clock.class);
     var now = new AtomicLong(100);
-    when(store.now()).thenAnswer(ignored -> now.get());
-    var presence = new TypingPresence(store);
+    when(clock.millis()).thenAnswer(ignored -> now.get());
+    var presence = new TypingPresence(clock);
     var first = new TypingPresence.Key("a:b", "session-one", UUID.randomUUID());
     var otherTab = new TypingPresence.Key("a:b", "session-one", UUID.randomUUID());
     presence.update(first, "a", 0, true);

@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="app.relay.support.infrastructure.mapper.SupportMapper">
+
+  <select id="reportable" resultType="boolean">
+    select exists(select 1 from accounts where handle=#{handle} and not deleted)
+  </select>
+
+  <select id="hasSanction" resultType="boolean">
+    select exists(select 1 from accounts where handle=#{handle} and sanction=#{sanction} and sanction&lt;&gt;'')
+  </select>
+
+  <select id="canSucceed" resultType="boolean">
+    select exists(select 1 from rooms where id=#{room} and owner_id&lt;&gt;#{handle} and closed=0)
+  </select>
+
+  <insert id="submit">
+    insert into tickets(ref,kind,reporter,target,category,evidence,severity,stage,opened,due_at,proposed_email)
+    values(#{ref},#{kind},#{reporter},#{target},#{category},#{evidence},#{severity},'Submitted',#{opened},#{dueAt},#{email})
+  </insert>
+
+  <update id="escalate">
+    update tickets set escalated=true,responded=#{now} where ref=#{ref}
+  </update>
+
+  <select id="pendingEscalations" resultType="string">
+    select ref from tickets where severity='Critical' and not escalated and stage='Submitted'
+  </select>
+
+  <select id="myTickets" resultType="map">
+    select ref,kind,opened,stage,severity,outcome from tickets where reporter=#{reporter}
+    and (kind='Appeal' or not exists (select 1 from accounts where handle=#{reporter} and suspended_until&gt;#{now}))
+    order by opened desc
+  </select>
+
+  <select id="queue" resultType="map">
+    select ref,kind,stage,severity,opened,due_at,responded,escalated from tickets
+      where (assignee is null or assignee=#{reviewer}) and reporter&lt;&gt;#{reviewer} and target&lt;&gt;#{reviewer}
+      order by case when stage='Closed' then 1 else 0 end,due_at
+  </select>
+
+  <select id="assignedTicket" resultType="map">
+    select * from tickets where ref=#{ref} and assignee=#{assignee}
+  </select>
+
+  <select id="owner" resultType="string">
+    select owner_id from rooms where id=#{room} and closed=0
+  </select>
+
+  <select id="trail" resultType="map">
+    select actor,activity,at_ms from trail where subject=#{ref} order by at_ms
+  </select>
+
+  <select id="lockForReview" resultType="map">
+    select * from tickets where ref=#{ref} and reporter&lt;&gt;#{reviewer} and target&lt;&gt;#{reviewer} for update
+  </select>
+
+  <update id="assign">
+    update tickets set assignee=#{assignee},stage='Under Review',responded=coalesce(responded,#{now}) where ref=#{ref}
+  </update>
+
+  <select id="ownerDetails" resultType="map">
+    select a.email,a.handle from rooms r join accounts a on a.handle=r.owner_id where r.id=#{room} and r.closed=0
+  </select>
+
+  <update id="close">
+    update tickets set stage='Closed',closed=#{now} where ref=#{ref}
+  </update>
+
+  <update id="suspend">
+    update accounts set suspended_until=#{until},reason=#{reason},sanction=#{ref} where handle=#{handle}
+  </update>
+
+  <update id="liftRestriction">
+    update accounts set suspended_until=0,sanction='',reason='' where handle=#{handle} and sanction=#{sanction}
+  </update>
+
+  <select id="lockOwner" resultType="map">
+    select owner_id from rooms where id=#{room} and closed=0 for update
+  </select>
+
+  <select id="hasActivity" resultType="boolean">
+    select exists(select 1 from trail where subject=#{ref} and activity=#{activity})
+  </select>
+
+  <select id="email" resultType="map">
+    select email from accounts where handle=#{handle}
+  </select>
+
+  <update id="changeEmail">
+    update accounts set email=#{email} where handle=#{handle}
+  </update>
+
+  <delete id="clearProofs">
+    delete from proofs where email=#{email} or holder=#{handle}
+  </delete>
+
+  <update id="clearProposals">
+    update tickets set proposed_email=null where reporter=#{handle}
+  </update>
+
+  <delete id="deletePost">
+    delete from posts where author=#{author} and id=#{id}
+  </delete>
+
+  <update id="resolve">
+    update tickets set stage=#{stage},outcome=#{outcome},proposed_email=null where ref=#{ref}
+  </update>
+</mapper>

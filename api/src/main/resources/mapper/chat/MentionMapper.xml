@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="app.relay.chat.infrastructure.mapper.MentionMapper">
+
+  <select id="eligibleMembers" resultType="app.relay.chat.model.record.EligibleMember">
+    select member_id,period_id from participants where room=#{room} and ended is null
+    and member_id&lt;&gt;#{author} and since_id&lt;#{postId}
+  </select>
+
+  <insert id="insertMentions">
+    insert into post_mentions(post_id,period_id) values
+    <foreach collection="periods" item="period" separator=",">(#{postId},#{period})</foreach>
+  </insert>
+
+  <select id="recipients" resultType="app.relay.chat.model.record.MentionRecipient">
+    select m.post_id,p.member_id from post_mentions m join participants p on p.period_id=m.period_id
+    where m.post_id in (<foreach collection="ids" item="id" separator=",">#{id}</foreach>)
+  </select>
+</mapper>

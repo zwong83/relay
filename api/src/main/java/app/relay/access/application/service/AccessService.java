@@ -1,0 +1,25 @@
+package app.relay.access.application.service;
+
+public interface AccessService {
+  String token();
+
+  void cookie(String value);
+
+  void log(String actor, String action, String subject, boolean auth);
+
+  String session(boolean restricted);
+
+  String me();
+
+  void lockPeople(String... people);
+
+  String admin();
+
+  void revoke(String handle);
+
+  void active(String handle);
+
+  boolean blocked(String a, String b);
+
+  boolean connected(String a, String b);
+}

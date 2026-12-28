@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="app.relay.access.infrastructure.mapper.AccessMapper">
+
+  <insert id="audit">
+    insert into trail values (#{now},#{actor},#{action},#{subject},#{auth})
+  </insert>
+
+  <select id="session" resultType="app.relay.access.model.record.SessionRecord">
+    select a.handle,a.suspended_until,d.limited,d.last_used from devices d
+    join accounts a on a.handle=d.handle
+    where token=#{token} and a.deletion=0 and not a.deleted and d.last_used&gt;#{cutoff}
+  </select>
+
+  <update id="touch">
+    update devices set last_used=#{now} where token=#{token}
+  </update>
+
+  <select id="lockAccount" resultType="string">
+    select handle from accounts where handle=#{handle} for update
+  </select>
+
+  <select id="isReviewer" resultType="boolean">
+    select exists(select 1 from accounts where handle=#{handle} and reviewer)
+  </select>
+
+  <delete id="revoke">
+    delete from devices where handle=#{handle}
+  </delete>
+
+  <select id="isActive" resultType="boolean">
+    select exists(select 1 from accounts where handle=#{handle} and deletion=0 and not deleted
+    and suspended_until&lt;=#{now})
+  </select>
+
+  <select id="blocked" resultType="boolean">
+    select exists(select 1 from blocks where (holder=#{first} and peer=#{second}) or (holder=#{second}
+    and peer=#{first}))
+  </select>
+
+  <select id="connected" resultType="boolean">
+    select exists(select 1 from links where state='connected' and a=#{first} and b=#{second})
+  </select>
+</mapper>

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="app.relay.contacts.infrastructure.mapper.ContactMapper">
+
+  <select id="hasBlock" resultType="boolean">
+    select exists(select 1 from blocks where holder=#{holder} and peer=#{peer})
+  </select>
+
+  <select id="profile" resultType="map">
+    select handle,display_name,avatar from accounts where handle=#{handle} and deletion=0 and not deleted
+  </select>
+
+  <select id="findLink" resultType="map">
+    select * from links where a=#{first} and b=#{second}
+  </select>
+
+  <select id="connectionCount" resultType="int">
+    select count(*) from links where state='connected' and (a=#{handle} or b=#{handle})
+  </select>
+
+  <select id="hasLink" resultType="boolean">
+    select exists(select 1 from links where a=#{first} and b=#{second})
+  </select>
+
+  <insert id="createLink">
+    insert into links(a,b) values (#{first},#{second})
+  </insert>
+
+  <select id="lockLink" resultType="map">
+    select * from links where a=#{first} and b=#{second} for update
+  </select>
+
+  <insert id="block">
+    insert into blocks values(#{holder},#{peer})
+  </insert>
+
+  <delete id="unblock">
+    delete from blocks where holder=#{holder} and peer=#{peer}
+  </delete>
+
+  <update id="changeState">
+    update links set state=#{state},actor=#{actor},changed=#{changed} where a=#{first} and b=#{second}
+  </update>
+
+  <delete id="removeInvitations">
+    delete from invitations where (inviter=#{first} and invited=#{second}) or (inviter=#{second} and invited=#{first})
+  </delete>
+</mapper>

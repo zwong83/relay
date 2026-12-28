@@ -1,0 +1,258 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="app.relay.chat.infrastructure.mapper.ChatMapper">
+
+  <select id="membershipPeriod" resultType="long">
+    select period_id from participants where room=#{room} and member_id=#{member} and ended is null
+  </select>
+
+  <select id="activeTypist" resultType="map">
+    select a.handle,a.display_name from accounts a join devices d on a.handle=d.handle
+    where a.handle=#{handle} and d.token=#{token} and not d.limited and a.deletion=0 and not a.deleted
+    and a.suspended_until&lt;=#{now} and d.last_used&gt;#{cutoff}
+  </select>
+
+  <select id="isCurrentMember" resultType="boolean">
+    select exists(select 1 from participants where room=#{room} and member_id=#{member}
+    and period_id=#{period} and ended is null)
+  </select>
+
+  <select id="roomStatus" resultType="long">
+    select closed from rooms where id=#{room} <if test="lock">for update</if>
+  </select>
+
+  <select id="membershipStart" resultType="long">
+    select since_id from participants where member_id=#{member} and room=#{room} and ended is null
+  </select>
+
+  <select id="directLink" resultType="string">
+    select a from links where a=#{first} and b=#{second} <if test="lock">for update</if>
+  </select>
+
+  <select id="receiptCounts" resultType="app.relay.chat.model.record.ReceiptCount">
+    select p.id, count(m.member_id) as total, count(pos.reader) as readers from posts p
+    left join participants m on m.room=p.channel and m.ended is null
+      and m.member_id&lt;&gt;p.author and m.since_id&lt;p.id
+    left join positions pos on pos.channel=m.room and pos.reader=m.member_id and pos.seen&gt;=p.id
+    where not p.recalled and p.id in (<foreach collection="ids" item="id" separator=",">#{id}</foreach>) group by p.id
+  </select>
+
+  <select id="quotedPost" resultType="map">
+    select p.*,a.display_name from posts p join accounts a on p.author=a.handle where p.id=#{id}
+    and p.channel=#{channel} and p.id&gt;#{since}
+  </select>
+
+  <select id="attachmentMetadata" resultType="app.relay.chat.model.record.Attachment">
+    select id,name,media_type,size_bytes from attachments where post_id=#{postId} order by name,id
+  </select>
+
+  <select id="isPinned" resultType="boolean">
+    select exists(select 1 from message_marks where reader=#{reader} and post_id=#{postId} and pinned and not hidden)
+  </select>
+
+  <select id="history" resultType="map">
+    select p.*,a.display_name from posts p join accounts a on p.author=a.handle
+    where channel=#{channel} and id&gt;#{since} and id&lt;#{before}
+    and not exists(select 1 from message_marks m where m.reader=#{reader} and m.post_id=p.id and m.hidden)
+    order by id desc limit 50
+  </select>
+
+  <select id="position" resultType="app.relay.chat.model.record.ReadPosition">
+    select coalesce(max(seen),0) as seen, coalesce(max(pinned_at),0) as pinned_at from positions
+    where reader=#{reader} and channel=#{channel}
+  </select>
+
+  <select id="pinnedPosts" resultType="map">
+    select p.*,a.display_name from posts p join accounts a on p.author=a.handle
+    join message_marks m on m.post_id=p.id where m.reader=#{reader} and m.pinned and not m.hidden
+    and not p.recalled and p.channel=#{channel} and p.id&gt;#{since} order by p.id desc limit 100
+  </select>
+
+  <select id="unreadCount" resultType="long">
+    select count(*) from posts p where channel=#{channel} and id&gt;#{after} and author&lt;&gt;#{reader}
+    and not recalled and not exists(select 1 from message_marks m where m.reader=#{reader}
+    and m.post_id=p.id and m.hidden)
+  </select>
+
+  <select id="hasUnreadMention" resultType="boolean">
+    select exists(select 1 from post_mentions t where t.period_id=#{period} and t.post_id&gt;#{after}
+    and not exists (select 1 from message_marks m where m.reader=#{reader} and m.post_id=t.post_id and m.hidden))
+  </select>
+
+  <select id="account" resultType="map">
+    select handle,email,display_name,status,bio,avatar,reviewer,suspended_until,sanction,reason
+    from accounts where handle=#{handle}
+  </select>
+
+  <select id="contacts" resultType="map">
+    select l.*,p.handle,p.display_name,p.status,p.avatar,p.bio from links l join accounts p
+    on p.handle=case when l.a=#{handle} then l.b else l.a end where l.a=#{handle} or l.b=#{handle}
+  </select>
+
+  <select id="hasPosts" resultType="boolean">
+    select exists(select 1 from posts where channel=#{channel})
+  </select>
+
+  <select id="rooms" resultType="map">
+    select r.id as peer,r.title,r.description,r.closed,r.owner_id,r.successor,p.since_id,p.period_id,
+    r.visibility,r.avatar,p.is_admin,p.muted
+    from participants p join rooms r on p.room=r.id where p.member_id=#{member} and p.ended is null
+    and (r.closed=0 or r.closed&gt;#{cutoff})
+  </select>
+
+  <select id="members" resultType="map">
+    select a.handle,a.display_name,a.status,p.is_admin from participants p join accounts a on a.handle=p.member_id
+    where p.room=#{room} and p.ended is null order by p.is_admin desc,a.handle
+  </select>
+
+  <select id="joinRequests" resultType="map">
+    select a.handle,a.display_name,q.requested_at from join_requests q
+    join accounts a on a.handle=q.applicant where q.room=#{room} order by q.requested_at
+  </select>
+
+  <select id="invitedHandles" resultType="string">
+    select invited from invitations where room=#{room} and expires&gt;#{now}
+  </select>
+
+  <select id="invitations" resultType="map">
+    select i.room,r.title,i.inviter,i.expires from invitations i join rooms r on r.id=i.room
+    where invited=#{handle} and expires&gt;#{now} and r.closed=0
+  </select>
+
+  <select id="hasVisibleSubmission" resultType="boolean">
+    select exists(select 1 from posts where channel=#{channel} and author=#{author}
+    and request_id=#{requestId} and id&gt;#{since})
+  </select>
+
+  <select id="submission" resultType="map">
+    select id,body,reply_id,emoji_color from posts where channel=#{channel} and author=#{author}
+    and request_id=#{requestId}
+  </select>
+
+  <insert id="insertPost">
+    insert into posts(channel,author,request_id,body,sent_at,reply_id,emoji_color,forwarded)
+    values(#{channel},#{author},#{requestId},#{body},#{sentAt},#{replyId},#{emojiColor},#{forwarded})
+  </insert>
+
+  <select id="submissionId" resultType="long">
+    select id from posts where channel=#{channel} and author=#{author} and request_id=#{requestId}
+  </select>
+
+  <select id="visiblePost" resultType="map">
+    select p.* from posts p where id=#{id} and channel=#{channel} and id&gt;#{since} and not exists(select 1
+    from message_marks m where m.reader=#{reader} and m.post_id=p.id and m.hidden) <if test="lock">for update</if>
+  </select>
+
+  <select id="requirePost" resultType="long">
+    select id from posts where id=#{id} and channel=#{channel} and id&gt;#{since}
+  </select>
+
+  <select id="pinnedCount" resultType="long">
+    select count(*) from message_marks m join posts p on p.id=m.post_id where m.reader=#{reader}
+    and p.channel=#{channel} and p.id&gt;#{since} and m.pinned and not m.hidden and not p.recalled
+  </select>
+
+  <select id="hasPin" resultType="boolean">
+    select exists(select 1 from message_marks where reader=#{reader} and post_id=#{postId} and pinned)
+  </select>
+
+  <select id="hasMark" resultType="boolean">
+    select exists(select 1 from message_marks where reader=#{reader} and post_id=#{postId})
+  </select>
+
+  <insert id="insertMark">
+    insert into message_marks(reader,post_id) values(#{reader},#{postId})
+  </insert>
+
+  <update id="hidePost">
+    update message_marks set hidden=true,pinned=false where reader=#{reader} and post_id=#{postId}
+  </update>
+
+  <update id="pinPost">
+    update message_marks set pinned=#{pinned} where reader=#{reader} and post_id=#{postId}
+  </update>
+
+  <select id="hasAttachments" resultType="boolean">
+    select exists(select 1 from attachments where post_id=#{postId})
+  </select>
+
+  <delete id="deleteMentions">
+    delete from post_mentions where post_id=#{postId}
+  </delete>
+
+  <update id="editPost">
+    update posts set body=#{body},edited_at=#{editedAt} where id=#{id}
+  </update>
+
+  <update id="recallPost">
+    update posts set body=#{body},recalled=true,reply_id=null,emoji_color=null where id=#{id}
+  </update>
+
+  <delete id="deleteAttachments">
+    delete from attachments where post_id=#{postId}
+  </delete>
+
+  <delete id="deleteReactions">
+    delete from reactions where post_id=#{postId}
+  </delete>
+
+  <update id="unpinForEveryone">
+    update message_marks set pinned=false where post_id=#{postId}
+  </update>
+
+  <select id="lookupPost" resultType="map">
+    select p.*,a.display_name from posts p join accounts a on p.author=a.handle where p.id=#{id}
+    and p.channel=#{channel} and p.id&gt;#{since} and not exists(select 1 from message_marks m
+    where m.reader=#{reader} and m.post_id=p.id and m.hidden)
+  </select>
+
+  <select id="hasSubmission" resultType="boolean">
+    select exists(select 1 from posts where channel=#{channel} and author=#{author} and request_id=#{requestId})
+  </select>
+
+  <select id="attachments" resultType="map">
+    select * from attachments where post_id=#{postId} order by name,id
+  </select>
+
+  <insert id="insertAttachment">
+    insert into attachments(id,post_id,name,media_type,size_bytes,content)
+    values(#{id},#{postId},#{name},#{mediaType},#{size},#{content})
+  </insert>
+
+  <select id="attachment" resultType="map">
+    select * from attachments where id=#{id}
+  </select>
+
+  <update id="mute">
+    update participants set muted=#{muted} where room=#{room} and member_id=#{member} and ended is null
+    and muted&lt;&gt;#{muted}
+  </update>
+
+  <update id="pinThread">
+    update positions set pinned_at=#{at} where reader=#{reader} and channel=#{channel} and
+    <choose>
+      <when test="pinned">pinned_at=0</when>
+      <otherwise>pinned_at&gt;0</otherwise>
+    </choose>
+  </update>
+
+  <select id="hasPosition" resultType="boolean">
+    select exists(select 1 from positions where reader=#{reader} and channel=#{channel})
+  </select>
+
+  <insert id="insertPin">
+    insert into positions(reader,channel,seen,pinned_at) values(#{reader},#{channel},0,#{at})
+  </insert>
+
+  <select id="containsPost" resultType="boolean">
+    select exists(select 1 from posts where channel=#{channel} and id=#{id})
+  </select>
+
+  <update id="advancePosition">
+    update positions set seen=#{id} where reader=#{reader} and channel=#{channel} and seen&lt;#{id}
+  </update>
+
+  <insert id="insertPosition">
+    insert into positions(reader,channel,seen) values(#{reader},#{channel},#{id})
+  </insert>
+</mapper>

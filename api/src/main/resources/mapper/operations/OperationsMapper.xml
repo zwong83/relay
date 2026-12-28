@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="app.relay.operations.infrastructure.mapper.OperationsMapper">
+
+  <select id="activation" resultType="map">
+    select count(*) as eligible,count(case when exists(
+      select 1 from posts p where p.author=a.handle and p.sent_at&lt;a.created+604800000
+    and p.channel like '%:%') then 1 end) as activated
+    from accounts a where not a.deleted and a.created&gt;=#{start} and a.created&lt;#{end}
+      and not a.reviewer and a.email not like '%@relay.test'
+  </select>
+
+  <select id="replies" resultType="map">
+    select count(*) as threads,count(case when exists(
+        select 1 from posts p where p.channel=f.channel and p.author&lt;&gt;f.author
+      and p.sent_at&lt;f.sent_at+604800000) then 1 end) as replied
+    from posts f join accounts a on a.handle=f.author
+    where f.sent_at&gt;=#{start} and f.sent_at&lt;#{end} and f.channel like '%:%'
+      and not a.reviewer and a.email not like '%@relay.test'
+      and not exists(select 1 from posts earlier where earlier.channel=f.channel and earlier.id&lt;f.id)
+  </select>
+
+  <select id="overdue" resultType="long">
+    select count(*) from tickets where responded is null and due_at&lt;#{now}
+  </select>
+</mapper>

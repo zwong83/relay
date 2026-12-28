@@ -44,6 +44,8 @@ class Chat {
 
   record Quote(long id, String name, String body, boolean recalled) {}
 
+  record Receipt(int read, int unread) {}
+
   record Entry(
       long id,
       String author,
@@ -59,7 +61,8 @@ class Chat {
       Quote reply,
       List<Attachment> attachments,
       List<Emoji.Reaction> reactions,
-      List<Mentions.Span> mentions) {}
+      List<Mentions.Span> mentions,
+      Receipt receipt) {}
 
   record Window(String channel, long since, boolean closed) {}
 
@@ -159,11 +162,34 @@ and a.suspended_until<=? and d.last_used>?
     return new Window(channel(me, peer), 0, false);
   }
 
+  private Map<Long, Receipt> receipts(List<Long> ids) {
+    if (ids.isEmpty()) return Map.of();
+    var result = new HashMap<Long, Receipt>();
+    var placeholders = String.join(",", Collections.nCopies(ids.size(), "?"));
+    for (var row :
+        s.rows(
+            """
+select p.id, count(m.member_id) as total, count(pos.reader) as readers from posts p
+left join participants m on m.room=p.channel and m.ended is null
+  and m.member_id<>p.author and m.since_id<p.id
+left join positions pos on pos.channel=m.room and pos.reader=m.member_id and pos.seen>=p.id
+where not p.recalled and p.id in (%s) group by p.id
+"""
+                .formatted(placeholders),
+            ids.toArray())) {
+      int read = ((Number) row.get("readers")).intValue();
+      result.put(
+          (Long) row.get("id"), new Receipt(read, ((Number) row.get("total")).intValue() - read));
+    }
+    return result;
+  }
+
   private List<Entry> entries(List<Map<String, Object>> rows, String me, Window w) {
     var ids = rows.stream().map(row -> (Long) row.get("id")).toList();
     var reactions = emoji.forPosts(ids);
-    Map<Long, Set<String>> recipients =
-        w.channel.startsWith("g-") ? mentions.recipients(ids) : Map.of();
+    boolean group = w.channel.startsWith("g-");
+    Map<Long, Set<String>> recipients = group ? mentions.recipients(ids) : Map.of();
+    Map<Long, Receipt> counts = group ? receipts(ids) : Map.of();
     return rows.stream()
         .map(
             row ->
@@ -172,7 +198,8 @@ and a.suspended_until<=? and d.last_used>?
                     me,
                     w,
                     reactions.getOrDefault(row.get("id"), List.of()),
-                    recipients.getOrDefault(row.get("id"), Set.of())))
+                    recipients.getOrDefault(row.get("id"), Set.of()),
+                    counts.get(row.get("id"))))
         .toList();
   }
 
@@ -181,7 +208,8 @@ and a.suspended_until<=? and d.last_used>?
       String me,
       Window w,
       List<Emoji.Reaction> reactions,
-      Set<String> recipients) {
+      Set<String> recipients,
+      Receipt receipt) {
     long id = ((Number) row.get("id")).longValue();
     boolean recalled = (boolean) row.get("recalled");
     Quote quote = null;
@@ -233,7 +261,8 @@ and a.suspended_until<=? and d.last_used>?
         recalled ? null : quote,
         files,
         recalled ? List.of() : reactions,
-        Mentions.spans(body, me, recipients));
+        Mentions.spans(body, me, recipients),
+        receipt);
   }
 
   List<Entry> page(Window w, long before, String me) {
@@ -313,7 +342,7 @@ order by id desc limit 50
     var self =
         s.one(
             """
-select handle,email,display_name,bio,avatar,reviewer,suspended_until,sanction,reason from accounts where handle=?
+select handle,email,display_name,status,bio,avatar,reviewer,suspended_until,sanction,reason from accounts where handle=?
 """,
             me);
     if ((long) self.get("suspended_until") > s.now())
@@ -322,7 +351,7 @@ select handle,email,display_name,bio,avatar,reviewer,suspended_until,sanction,re
     var profiles =
         s.rows(
             """
-            select l.*,p.handle,p.display_name,p.avatar,p.bio from links l join accounts p
+            select l.*,p.handle,p.display_name,p.status,p.avatar,p.bio from links l join accounts p
             on p.handle=case when l.a=? then l.b else l.a end where l.a=? or l.b=?
             """,
             me,
@@ -337,6 +366,7 @@ select handle,email,display_name,bio,avatar,reviewer,suspended_until,sanction,re
       view.put("peer", peer);
       view.put("state", state);
       view.put("title", p.get("display_name"));
+      if (state.equals("connected")) view.put("status", p.get("status"));
       view.put("avatar", p.get("avatar"));
       view.put("description", p.get("bio"));
       load(view, me, w);
@@ -346,7 +376,7 @@ select handle,email,display_name,bio,avatar,reviewer,suspended_until,sanction,re
         s.rows(
             """
 select r.id as peer,r.title,r.description,r.closed,r.owner_id,r.successor,p.since_id,p.period_id,
-r.visibility,r.avatar,p.is_admin
+r.visibility,r.avatar,p.is_admin,p.muted
 from participants p join rooms r on p.room=r.id where p.member_id=? and p.ended is null
 and (r.closed=0 or r.closed>?)
 """,
@@ -359,7 +389,7 @@ and (r.closed=0 or r.closed>?)
           "members",
           s.rows(
               """
-select a.handle,a.display_name,p.is_admin from participants p join accounts a on a.handle=p.member_id
+select a.handle,a.display_name,a.status,p.is_admin from participants p join accounts a on a.handle=p.member_id
 where p.room=? and p.ended is null order by p.is_admin desc,a.handle
 """,
               id));
@@ -758,6 +788,25 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
     }
   }
 
+  record MuteInput(Boolean muted) {}
+
+  @PostMapping("/threads/{peer}/mute")
+  void mute(@PathVariable String peer, @RequestBody MuteInput input) {
+    String me = s.me();
+    check(peer.startsWith("g-"), "Choose a group.");
+    check(input.muted != null, "Choose whether to mute this group.");
+    var w = access(me, peer, true);
+    requireMessaging(me, peer, w);
+    if (s.update(
+            "update participants set muted=? where room=? and member_id=? and ended is null and"
+                + " muted<>?",
+            input.muted,
+            peer,
+            me,
+            input.muted)
+        > 0) s.notifyUsers(me);
+  }
+
   record PinInput(Boolean pinned) {}
 
   @PostMapping("/threads/{peer}/pin")
@@ -806,6 +855,7 @@ where p.room=? and p.ended is null order by p.is_admin desc,a.handle
               id)
           == 0) return;
     } else s.update("insert into positions(reader,channel,seen) values(?,?,?)", me, w.channel, id);
-    s.notifyUsers(me);
+    if (peer.startsWith("g-")) s.notifyUsers(groups.members(peer).toArray(String[]::new));
+    else s.notifyUsers(me);
   }
 }

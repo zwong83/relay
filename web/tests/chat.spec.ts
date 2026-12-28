@@ -81,6 +81,7 @@ test('Emoji messages and shared reactions with live counts and names', async ({
     await picker.getByRole('button', { name: '👍', exact: true }).click()
     await expect(reaction(b, '👍')).toContainText('1')
     await expect(reaction(b, '👍')).toHaveAttribute('aria-pressed', 'false')
+    await expect(message(b).getByRole('button', { name: /Save emoji/ })).toHaveCount(0)
     await reaction(b, '👍').click()
     await expect(reaction(a, '👍')).toContainText('2')
     await expect(reaction(a, '👍')).toHaveAttribute('aria-pressed', 'true')
@@ -89,7 +90,10 @@ test('Emoji messages and shared reactions with live counts and names', async ({
     const names = b.getByRole('dialog', { name: 'Reactions' })
     await expect(names).toContainText('ALICE')
     await expect(names).toContainText('BRUNO')
-    await b.screenshot({ path: testInfo.outputPath('reaction-names-mobile.png'), animations: 'disabled' })
+    await b.screenshot({
+      path: testInfo.outputPath('reaction-names-mobile.png'),
+      animations: 'disabled',
+    })
     await reaction(a, '👍').click()
     await expect(names).not.toContainText('ALICE')
     await expect(names).toContainText('@bruno')
@@ -117,6 +121,15 @@ test('Emoji messages and shared reactions with live counts and names', async ({
     const badge = b.locator('article').last().locator('.word-emoji')
     await expect(badge).toHaveText('Great work')
     await expect(badge).toHaveCSS('background-color', 'rgb(101, 70, 191)')
+    await b.getByRole('button', { name: 'Save emoji Great work', exact: true }).click()
+    await expect(b.getByRole('button', { name: 'Saved emoji Great work' })).toBeVisible()
+    await b.reload()
+    await b.getByRole('button', { name: 'Insert emoji' }).click()
+    const library = b.getByRole('dialog', { name: 'Choose emoji' })
+    await library.getByRole('button', { name: 'Custom', exact: true }).click()
+    const saved = library.getByRole('button', { name: 'Great work', exact: true })
+    await expect(saved.locator('.word-emoji')).toHaveCSS('background-color', 'rgb(101, 70, 191)')
+    await b.keyboard.press('Escape')
     await a.reload()
     await react.click()
     await picker.getByRole('button', { name: 'Custom', exact: true }).click()
@@ -124,6 +137,30 @@ test('Emoji messages and shared reactions with live counts and names', async ({
     await reaction(b, 'Great work').click()
     await expect(reaction(a, 'Great work')).toContainText('2')
     await expect(reaction(b, 'Great work')).toContainText('2')
+    await message(b).getByRole('button', { name: 'Who reacted' }).click()
+    await expect(names.getByRole('button', { name: 'Saved emoji Great work' })).toBeDisabled()
+    await b.keyboard.press('Escape')
+
+    await react.click()
+    await picker.getByRole('button', { name: 'Custom', exact: true }).click()
+    await picker.getByRole('button', { name: 'Create emoji' }).click()
+    await picker.getByRole('textbox', { name: 'Emoji text' }).fill('Love this')
+    await picker.getByLabel('Custom color', { exact: true }).fill('#ffbc75')
+    await picker.getByRole('button', { name: 'Save emoji' }).click()
+    await picker.getByRole('button', { name: 'Love this' }).click()
+    await expect(reaction(b, 'Love this')).toContainText('1')
+    const saveReaction = message(b).getByRole('button', { name: 'Save emoji Love this' })
+    await expect(saveReaction).toBeVisible()
+    await b.screenshot({ path: testInfo.outputPath('save-reaction.png') })
+    await saveReaction.click()
+    await expect(message(b).getByRole('button', { name: 'Saved emoji Love this' })).toBeDisabled()
+    await expect(reaction(b, 'Love this')).toHaveAttribute('aria-pressed', 'false')
+    await expect(reaction(b, 'Love this')).toContainText('1')
+    const custom = await (await b.request.get('/api/emoji', { headers })).json()
+    expect(custom).toEqual([
+      { emoji: 'Love this', color: '#ffbc75' },
+      { emoji: 'Great work', color: '#6546bf' },
+    ])
     await b.screenshot({ path: testInfo.outputPath('emoji-mobile.png') })
     await a.screenshot({ path: testInfo.outputPath('emoji-desktop.png') })
     expect(await b.evaluate(() => document.body.scrollWidth)).toBe(390)
@@ -402,6 +439,80 @@ test('Connected peers share an issue, call, change media and hang up', async ({ 
   }
 })
 
+async function publicGroup(owner: Page, handle: string, title: string) {
+  await join(owner, handle)
+  await expect(owner.getByTitle('Account settings')).toBeVisible()
+  const group = await owner.request.post('/api/groups', {
+    headers,
+    data: { title, visibility: 'public' },
+  })
+  expect(group.ok()).toBeTruthy()
+  const { id } = await group.json()
+  const share = await owner.request.post('/api/groups/' + id + '/share', { headers, data: {} })
+  const { key } = await share.json()
+  await owner.reload()
+  return async (page: Page, name: string) => {
+    await join(page, name)
+    await expect(page.getByTitle('Account settings')).toBeVisible()
+    const joined = await page.request.post('/api/groups/access/' + key, { headers, data: {} })
+    expect(joined.ok()).toBeTruthy()
+    await page.reload()
+  }
+}
+
+test('Group mute is personal, mentions bypass it and read totals update live', async ({
+  page: owner,
+  browser,
+  baseURL,
+}, testInfo) => {
+  const reader = await browser.newPage({ baseURL })
+  const muted = await browser.newPage({ baseURL })
+  try {
+    const enter = await publicGroup(owner, 'anna', 'Studio')
+    await enter(reader, 'felix')
+    await enter(muted, 'ada')
+    await muted.getByRole('button', { name: 'Mute group', exact: true }).click()
+    const unmute = muted.getByRole('button', { name: 'Unmute group', exact: true })
+    await expect(unmute).toBeVisible()
+    await muted.reload()
+    await expect(unmute).toBeVisible()
+    await expect(reader.getByRole('button', { name: 'Mute group', exact: true })).toBeVisible()
+    await muted.request.post('/api/groups', { headers, data: { title: 'Other chat' } })
+    await muted.locator('aside').getByRole('button', { name: 'Other chat', exact: true }).click()
+    await muted.getByTitle('Search chats').click()
+    const preview = muted.locator('aside .thread').filter({ hasText: 'Studio' })
+    await owner.getByTitle('Account settings').click()
+    await owner.getByRole('button', { name: 'Profile', exact: true }).click()
+    const status = owner.getByRole('textbox', { name: 'Status', exact: true })
+    await status.fill('Sketching ✏️')
+    await owner.getByRole('button', { name: 'Save status' }).click()
+    await expect(owner.locator('.account-summary')).toContainText('Sketching ✏️')
+    await owner.keyboard.press('Escape')
+    await send(owner, 'New draft for @felix')
+    await expect(reader.locator('article .author')).toContainText('Sketching ✏️')
+    const receipts = owner.locator('article .message-receipt')
+    await expect(receipts.first()).toHaveText('1 read · 1 unread', { timeout: 10000 })
+    await expect(preview).toContainText('Mentions only')
+    await expect(preview).not.toContainText('New draft')
+    await send(owner, 'Can you check this @ada?')
+    await expect(preview).toContainText('Can you check this')
+    await send(owner, 'Private preview check')
+    await expect(preview).toContainText('Mentions only')
+    await expect(preview).not.toContainText('Private preview check')
+    await send(owner, '@all Meeting at 3')
+    await expect(preview).toContainText('Meeting at 3')
+    await preview.click()
+    await expect(muted.locator('article')).toHaveCount(4)
+    await expect(receipts).toHaveText(Array(4).fill('All read'), { timeout: 10000 })
+    await owner.screenshot({ path: testInfo.outputPath('read-receipts.png') })
+    await unmute.click()
+    await expect(muted.getByRole('button', { name: 'Mute group', exact: true })).toBeVisible()
+  } finally {
+    await reader.close()
+    await muted.close()
+  }
+})
+
 test('Group mentions support everyone, multiple members and an empty solo group', async ({
   page: owner,
   browser,
@@ -410,32 +521,14 @@ test('Group mentions support everyone, multiple members and an empty solo group'
   const lin = await browser.newPage({ baseURL })
   const amir = await browser.newPage({ baseURL })
   try {
-    await join(owner, 'zoe')
-    await expect(owner.getByTitle('Account settings')).toBeVisible()
-    const group = await owner.request.post('/api/groups', {
-      headers,
-      data: { title: 'Book club', visibility: 'public' },
-    })
-    expect(group.ok()).toBeTruthy()
-    const { id } = await group.json()
-    const share = await owner.request.post('/api/groups/' + id + '/share', { headers, data: {} })
-    const { key } = await share.json()
-    await owner.reload()
+    const enter = await publicGroup(owner, 'zoe', 'Book club')
     const input = owner.getByRole('textbox', { name: 'Message', exact: true })
     const list = owner.getByRole('listbox', { name: 'Group mentions' })
     await input.fill('@')
     await expect(list).toHaveCount(0)
     await input.clear()
-    for (const [page, name] of [
-      [lin, 'lin.chen'],
-      [amir, 'amir'],
-    ] as const) {
-      await join(page, name)
-      await expect(page.getByTitle('Account settings')).toBeVisible()
-      const joined = await page.request.post('/api/groups/access/' + key, { headers, data: {} })
-      expect(joined.ok()).toBeTruthy()
-      await page.reload()
-    }
+    await enter(lin, 'lin.chen')
+    await enter(amir, 'amir')
     await owner.reload()
     await input.fill('hi@work')
     await expect(list).toHaveCount(0)

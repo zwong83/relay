@@ -6,7 +6,7 @@ An invite-based messaging app built with React, Java and Elixir. Relay supports 
 
 - Email-verified registration, password sign-in and reset, profile editing, device sessions and session revocation
 - Contact requests, acceptance, cancellation, decline, removal and blocking
-- Persistent direct and group messages, paginated history, private unread positions and per-tab drafts
+- Persistent direct and group messages, paginated history, individual read positions and per-tab drafts
 - Retry of an uncertain submission without duplicate messages
 - Message replies, edits, recall for everyone, forwarding, copying and multiple selection
 - Emoji in messages, reusable custom word badges and live reactions with counts and names
@@ -36,15 +36,25 @@ Each inbox thread includes its latest 50 messages; older history is loaded in pa
 
 The API encrypts message bodies, attachment contents, reaction text, saved emoji text, and support evidence and outcomes before database storage using `RELAY_CONTENT_KEY`. The API needs the same key after every restart to read that content. Call media travels between browsers. The API keeps call signaling and typing presence in memory. Calls currently use no configured STUN/TURN servers, so connectivity depends on the browsers' network paths.
 
-## Group mentions
+## Group mentions, muting and read counts
 
 Type `@` or tap the **@** button in a group chat to search by display name or username. Choose **@all** to mention everyone else, or use **Select multiple** to pick several members together. You can also type several usernames in one message. When you're the only member, there are no suggestions.
 
 Relay highlights mentions in the conversation and adds `@` to the group's unread count for recipients. Forwarded text doesn't send a new mention. If a member's username is `all`, the picker inserts `@{all}` to address that person individually.
 
+Select the bell in the group header to **Mute group** or **Unmute group** for your account. A muted group keeps its unread count and hides message previews unless the latest message mentions you or `@all`. Open the group to read the full conversation.
+
+Each group message shows how many recipients have read it and how many haven't. **All read** appears when no recipients remain unread. Counts include current members who could see the message when it was sent, excluding the sender. Leaving and rejoining starts a new membership period.
+
+## Profile status
+
+Open **Account settings → Profile**. Type text, emoji or both in **Status**, or choose a suggestion. Select **Save status** to show it beside your name to contacts and fellow group members. Choose **Clear status** to remove it. Statuses fit on a single line and allow up to 60 Unicode code points.
+
 ## Emoji and reactions
 
 Select **Insert emoji** in the composer to add emoji at the cursor. To make a colored word badge, choose **Custom → Create emoji**, enter up to 16 characters using letters, numbers and spaces, choose a background color and select **Save emoji**. Saved badges belong to your account. Choose a badge and press **Send** to post it as a standalone message.
+
+Use the **+** beside a custom reaction under a message to save it to **Custom** without changing the reaction count. The same button appears beside received badges and in **Who reacted**. A checkmark shows which badges you've saved. Relay keeps the original text and color and saves each combination only once.
 
 In a direct or group chat, select **Add reaction** beside a message to choose an emoji or badge. You can also click an existing reaction to add yours, including a badge someone else created. Each count represents distinct people. Select **Who reacted** to see their names and usernames. Click the same reaction again to remove only yours. The reaction disappears when its count reaches zero.
 

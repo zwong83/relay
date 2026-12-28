@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Smile, SmilePlus, UsersRound } from 'lucide-react'
 import type { Reaction } from './api'
-import { EmojiPicker, WordEmoji } from './emoji'
+import { EmojiPicker, SaveEmoji, WordEmoji } from './emoji'
 
 export type Emoji = Pick<Reaction, 'emoji' | 'color'>
 
@@ -71,20 +71,22 @@ export function ReactionBar({
       {reactions.map(({ emoji, color, users }) => {
         const names = users.map((user) => user.name).join(', ')
         return (
-          <button
-            key={JSON.stringify([emoji, color])}
-            type="button"
-            className="reaction-chip"
-            aria-label={emoji + ' reaction'}
-            aria-description={users.length + ' · ' + names}
-            title={names}
-            aria-pressed={users.some((user) => user.handle === me)}
-            disabled={disabled}
-            onClick={() => toggle({ emoji, color })}
-          >
-            <EmojiMark emoji={emoji} color={color} />
-            {users.length}
-          </button>
+          <div className="reaction-item" key={JSON.stringify([emoji, color])}>
+            <button
+              type="button"
+              className="reaction-chip"
+              aria-label={emoji + ' reaction'}
+              aria-description={users.length + ' · ' + names}
+              title={names}
+              aria-pressed={users.some((user) => user.handle === me)}
+              disabled={disabled}
+              onClick={() => toggle({ emoji, color })}
+            >
+              <EmojiMark emoji={emoji} color={color} />
+              {users.length}
+            </button>
+            {color && <SaveEmoji emoji={emoji} color={color} />}
+          </div>
         )
       })}
       <button
@@ -110,6 +112,7 @@ export function ReactionNames({ reactions }: { reactions: Reaction[] }) {
           <strong>
             <EmojiMark emoji={emoji} color={color} />
             {users.length}
+            {color && <SaveEmoji emoji={emoji} color={color} />}
           </strong>
           <ul>
             {users.map(({ handle, name }) => (

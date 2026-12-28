@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-export type Profile = { handle: string; display_name: string; avatar?: string }
+export type Profile = { handle: string; display_name: string; avatar?: string; status?: string }
 export type Self = Profile & {
   email: string
   bio: string
@@ -27,6 +27,7 @@ export type Message = {
   body: string
   emojiColor?: string | null
   reactions?: Reaction[]
+  receipt?: { read: number; unread: number } | null
   time: number
   editedAt?: number
   recalled?: boolean
@@ -41,6 +42,8 @@ export type Thread = {
   title: string
   description: string
   avatar?: string
+  status?: string
+  muted?: boolean
   unread: number
   unreadMention?: boolean
   pinnedAt?: number

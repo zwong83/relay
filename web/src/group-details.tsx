@@ -22,6 +22,7 @@ import {
 import { call, when, type Thread } from './api'
 import { Action, Field } from './account'
 import { Avatar } from './brand'
+import { UserStatus } from './status'
 import { Visibility, visibilityLabel } from './group-access'
 
 type Member = NonNullable<Thread['members']>[number]
@@ -72,6 +73,7 @@ function MemberGrid({
           >
             <Avatar name={person.display_name} image={portraits.get(person.handle)} />
             <span>{person.display_name}</span>
+            <UserStatus status={person.status} />
             {person.handle === owner ? (
               <small>
                 <Crown />
@@ -195,6 +197,7 @@ function ContactPicker({
             <Avatar name={c.title} image={c.avatar} />
             <span>
               {c.title}
+              <UserStatus status={c.status} />
               <small>@{c.peer}</small>
             </span>
             <button
@@ -442,7 +445,11 @@ export function GroupDetails({
       />
       {person && (
         <div className="group-member-info" ref={memberInfo}>
-          <strong>{person.display_name}</strong> · @{person.handle}
+          <strong>
+            {person.display_name}
+            <UserStatus status={person.status} />
+          </strong>{' '}
+          · @{person.handle}
           <small>
             {person.handle === group.owner_id ? 'Owner' : person.is_admin ? 'Admin' : 'Member'}
           </small>

@@ -10,6 +10,7 @@ import {
 import { AtSign, Check, UsersRound } from 'lucide-react'
 import type { Profile } from './api'
 import { Avatar } from './brand'
+import { UserStatus } from './status'
 import './mentions.css'
 
 type Props = Pick<ComponentProps<'textarea'>, 'placeholder' | 'onPaste' | 'onBlur' | 'readOnly'> & {
@@ -53,10 +54,15 @@ export function MessageInput({ inputRef, members, me, value, change, send, ...pr
             p.handle.includes(trigger.query) ||
             p.display_name.toLowerCase().includes(trigger.query),
         )
-        .map((p) => ({ tag: memberTag(p.handle), name: p.display_name, image: p.avatar }))
+        .map((p) => ({
+          tag: memberTag(p.handle),
+          name: p.display_name,
+          image: p.avatar,
+          status: p.status,
+        }))
     : []
   if (open && !selected && 'all'.startsWith(trigger.query)) {
-    const everyone = { tag: '@all', name: 'Everyone', image: undefined }
+    const everyone = { tag: '@all', name: 'Everyone', image: undefined, status: undefined }
     if (!trigger.query || trigger.query === 'all') options.unshift(everyone)
     else options.push(everyone)
   }
@@ -206,7 +212,7 @@ export function MessageInput({ inputRef, members, me, value, change, send, ...pr
             aria-label="Group mentions"
             aria-multiselectable={!!selected}
           >
-            {options.map(({ tag, name, image }, i) => (
+            {options.map(({ tag, name, image, status }, i) => (
               <button
                 key={tag}
                 id={id + '-' + i}
@@ -225,7 +231,10 @@ export function MessageInput({ inputRef, members, me, value, change, send, ...pr
                   <Avatar name={name} image={image} />
                 )}
                 <span className="mention-label">
-                  <strong>{name}</strong>
+                  <strong>
+                    {name}
+                    <UserStatus status={status} />
+                  </strong>
                   <small>{tag}</small>
                 </span>
                 {selected && (

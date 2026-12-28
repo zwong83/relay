@@ -33,7 +33,7 @@ async function conversations(page: Page, unread = 3) {
           ? { local: false, support: 'support@relay.test' }
           : path === '/api/inbox'
             ? inbox
-            : path === '/api/account/devices'
+            : path === '/api/account/devices' || path === '/api/emoji'
               ? []
               : {},
       ),
@@ -68,6 +68,136 @@ test('Avatar previews preserve unread state and support hover, keyboard and dism
   await expect(avatar.locator('.unread-dot')).toBeVisible()
   await avatar.click()
   await expect(page.locator('main header')).toContainText('Contact 1')
+})
+
+async function groupChat(page: Page) {
+  const { inbox } = await conversations(page)
+  const team = Object.assign(inbox.threads[1], {
+    peer: 'g-team',
+    title: 'Book club',
+    muted: true,
+    unreadMention: true,
+    members: [
+      inbox.self,
+      { handle: 'maya', display_name: 'Maya Chen', status: '☕ On a break' },
+      { handle: 'sam', display_name: 'Sam' },
+    ],
+  })
+  Object.assign(team.messages[0], {
+    author: 'maya',
+    name: 'Maya Chen',
+    body: 'Tuesday works',
+    mentions: [{ start: 0, end: 7, you: false }],
+    receipt: { read: 1, unread: 1 },
+  })
+  const refresh = () => page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await refresh()
+  const avatar = page.locator('aside .thread').filter({ has: page.locator('.avatar-group') })
+  await expect(avatar).toHaveCount(1)
+  return { team, avatar, refresh, inbox }
+}
+
+test('Muted group hides ordinary previews despite an earlier unread mention', async ({ page }) => {
+  const { team, avatar, refresh } = await groupChat(page)
+  await avatar.hover()
+  await expect(page.getByRole('tooltip')).toContainText('Muted')
+  await expect(page.getByRole('tooltip')).not.toContainText('Tuesday works')
+  await expect(avatar).toHaveAccessibleName(/muted/i)
+  await page.getByTitle('Search chats').click()
+  await expect(avatar).not.toContainText('Tuesday works')
+  await page.getByTitle('Collapse chats').click()
+  await page.mouse.move(500, 200)
+  const latest = team.messages[0]
+  Object.assign(latest, { id: 2, body: 'Ordinary update' })
+  team.unread++
+  await refresh()
+  await expect(avatar).toHaveAccessibleName(/4 unread messages, mentioned you/)
+  await expect(page.locator('.arrival')).toHaveCount(0)
+  Object.assign(latest, {
+    id: 3,
+    body: '@all Surprise!',
+    mentions: [{ start: 0, end: 4, you: true }],
+  })
+  await refresh()
+  await expect(page.locator('.arrival')).toContainText('@all Surprise!')
+  await avatar.hover()
+  await expect(page.getByRole('tooltip')).toContainText('@all Surprise!')
+  await page.getByTitle('Search chats').click()
+  await expect(avatar).toContainText('@all Surprise!')
+})
+
+test('Group mute toggles only the current membership and keeps history visible', async ({
+  page,
+}) => {
+  const { team, avatar } = await groupChat(page)
+  await page.route('**/api/threads/g-team/mute', async (route) => {
+    expect(route.request().method()).toBe('POST')
+    team.muted = route.request().postDataJSON().muted
+    await route.fulfill({ body: '' })
+  })
+  await avatar.click()
+  await expect(page.locator('article')).toContainText('Tuesday works')
+  await expect(page.getByRole('button', { name: 'Unmute group', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Unmute group', exact: true }).click()
+  await expect(avatar).not.toHaveAccessibleName(/muted/i)
+  await avatar.hover()
+  await expect(page.getByRole('tooltip')).toContainText('Tuesday works')
+  await page.getByRole('button', { name: 'Mute group', exact: true }).click()
+  await expect(avatar).toHaveAccessibleName(/muted/i)
+})
+
+test('Group read counts update in place including all read', async ({ page }) => {
+  const { team, avatar, refresh } = await groupChat(page)
+  await avatar.click()
+  await expect(page.locator('article')).toContainText('1 read · 1 unread')
+  Object.assign(team.messages[0], { receipt: { read: 2, unread: 0 } })
+  await refresh()
+  await expect(page.locator('article')).toContainText('All read')
+  await expect(page.locator('article')).not.toContainText('1 unread')
+})
+
+test('Group chat and contact names display the current status', async ({ page }) => {
+  const { avatar, inbox, refresh } = await groupChat(page)
+  Object.assign(inbox.threads[0], { status: '☕ On a break' })
+  await refresh()
+  await expect(page.locator('main header')).toContainText('☕ On a break')
+  await page.setViewportSize({ width: 320, height: 700 })
+  const name = page.locator('main header .conversation-heading strong')
+  expect(await name.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await avatar.click()
+  await expect(page.locator('article .author')).toContainText('☕ On a break')
+  await expect(page.getByTitle('Unmute group')).toBeVisible()
+  expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320)
+})
+
+test('Group chat can save received badge messages', async ({ page }) => {
+  const { team, avatar, refresh } = await groupChat(page)
+  Object.assign(team.messages[0], { body: 'Nice one', emojiColor: '#4876cb', mentions: [] })
+  await refresh()
+  await avatar.click()
+  await page.getByRole('button', { name: 'Save emoji Nice one' }).click()
+  await expect(page.getByRole('button', { name: 'Saved emoji Nice one' })).toBeDisabled()
+})
+
+test('Custom reactions can be saved independently on a narrow group chat', async ({ page }) => {
+  const { team, avatar, refresh } = await groupChat(page)
+  const emoji = 'Wonderful moment'
+  const users = [{ handle: 'sam', name: 'Sam' }]
+  Object.assign(team.messages[0], {
+    reactions: ['#ffbc75', '#4876cb'].map((color) => ({ emoji, color, users })),
+  })
+  await refresh()
+  await page.setViewportSize({ width: 320, height: 700 })
+  await avatar.click()
+  const bar = page.getByRole('group', { name: 'Message reactions' })
+  const save = bar.getByRole('button', { name: 'Save emoji ' + emoji })
+  await expect(save).toHaveCount(2)
+  await expect(save.first()).toBeInViewport()
+  expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await save.first().press('Enter')
+  await expect(bar.getByRole('button', { name: 'Saved emoji ' + emoji })).toBeDisabled()
+  await expect(save).toHaveCount(1)
+  await expect(save).toBeEnabled()
 })
 
 test('Large unread counts remain readable and expose the full count', async ({ page }) => {
@@ -268,6 +398,18 @@ test('Focus mode, group filter and account permissions', async ({ page }) => {
 
 test.describe('Touch preview', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+  test('Muted group touch preview hides ordinary messages', async ({ page }) => {
+    const { team, refresh } = await groupChat(page)
+    await page.getByRole('button', { name: 'Preview latest message from Book club' }).tap()
+    await expect(page.getByRole('tooltip')).toContainText('Mentions only')
+    await expect(page.getByRole('tooltip')).not.toContainText('Tuesday works')
+    Object.assign(team.messages[0], {
+      body: '@alex Tuesday works',
+      mentions: [{ start: 0, end: 5, you: true }],
+    })
+    await refresh()
+    await expect(page.getByRole('tooltip')).toContainText('@alex Tuesday works')
+  })
   test('Tap the plus to choose an action or tap outside to dismiss', async ({ page }) => {
     await conversations(page)
     const plus = page.getByRole('button', { name: 'Create', exact: true })

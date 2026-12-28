@@ -13,6 +13,7 @@ An invite-based messaging app built with React, Java and Elixir. Relay supports 
 - Private message pins and deletion for yourself, independent of conversation pins
 - Persistent image previews and downloadable file and folder attachments (up to 100 files, 10 MB per file and 25 MB per message)
 - Group photos, invitation links and cards, join requests, membership-scoped history, ownership transfers and read-only archives
+- Personal calendars with busy-only contact availability, meeting invitations, conflict warnings and in-app reminders
 - Live updates, typing indicators and polling when the event service is unavailable
 - One-to-one voice/video calls, microphone and camera controls, and screen sharing through WebRTC
 - DevFlow issue links and explicitly shared issue snapshots rendered as message cards
@@ -35,6 +36,16 @@ The browser reads an inbox snapshot from the API. After a database transaction c
 Each inbox thread includes its latest 50 messages; older history is loaded in pages of 50. A group member can read messages sent after the start of their current membership period. Leaving or removal ends access, and rejoining starts a new period.
 
 The API encrypts message bodies, attachment contents, reaction text, saved emoji text, and support evidence and outcomes before database storage using `RELAY_CONTENT_KEY`. The API needs the same key after every restart to read that content. Call media travels between browsers. The API keeps call signaling and typing presence in memory. Calls currently use no configured STUN/TURN servers, so connectivity depends on the browsers' network paths.
+
+## Calendars and meetings
+
+Open **Calendar** to see your month. Tap an event for details or tap a date with events to scroll through its agenda. **View timeline** opens that day's time slots. Empty dates open the timeline directly. In **Day** or **Week**, select an empty half-hour slot to open the editor with the date and time filled in. You can adjust both times or use **New event** to schedule a meeting, record leave, add a holiday or block time for another activity. Times use your browser's time zone.
+
+Choose a connected contact and a date to compare your schedules side by side. Select a start time to check for conflicts, then choose **Create** to open the editor with that contact added. The server returns only merged **Busy** intervals for the contact, clipped to the selected day. It keeps titles, descriptions, locations, event types and participant names private. You can also open availability from **Contacts**.
+
+For a meeting, choose **Online** or enter a room name, then add participants. Each overlapping commitment adds a conflict warning to the affected participant. You can still send the invitation. **Calendar → Invitations** shows the details and lets you accept, ignore or reject. Accepting puts the meeting on your calendar. Ignoring clears its pending count and lets you respond later. Rejecting removes the invitation. Organizers can cancel an event from its details.
+
+Reminders appear inside Relay while it is open. Choose how far in advance to be alerted when you create an event. Shared public holidays come from `RELAY_HOLIDAYS`. The calendar also supports personal holiday entries.
 
 ## Group mentions, muting and read counts
 
@@ -138,7 +149,7 @@ Defaults are in [`application.properties`](api/src/main/resources/application.pr
 | `RELAY_EVENTS` | API's event service URL; host default `http://127.0.0.1:4312`. |
 | `RELAY_FROM`, `RELAY_SUPPORT`, `RELAY_REVIEWER` | Defaults: `noreply@relay.test`, `support@relay.test`, `owner@relay.test`. |
 | `RELAY_INVITES` | Comma-separated invited emails; defaults to Alex, Maya, Iris and Noah at `relay.test`. The reviewer email is also eligible to register. |
-| `RELAY_HOLIDAYS` | Holiday dates in `YYYY-MM-DD` form for support deadlines, which use weekdays, 09:00–18:00 in `Asia/Kuala_Lumpur`. |
+| `RELAY_HOLIDAYS` | Comma-separated `YYYY-MM-DD` dates shown as shared, all-day public holidays. The same dates are excluded from support deadlines, which use weekdays, 09:00–18:00 in `Asia/Kuala_Lumpur`. |
 | `RELAY_SECURE` | Secure session cookies; `false` locally, `true` in hosted Compose. Sessions expire after 30 days of inactivity; up to five devices per account. |
 | `RELAY_API` | Vite's API proxy target; default `http://127.0.0.1:4311`. |
 | `VITE_DEVFLOW_ORIGIN` | Allowed origin for shared DevFlow issue links; default `https://localhost:5174`. Set when starting Vite or building the web client. Issue cards use only user-shared text. |

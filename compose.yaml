@@ -30,6 +30,7 @@ services:
       RELAY_DB_PASSWORD: ${RELAY_DB_PASSWORD}
       RELAY_CONTENT_KEY: ${RELAY_CONTENT_KEY}
       RELAY_EVENTS: http://realtime:4312
+      RELAY_HOLIDAYS: ${RELAY_HOLIDAYS:-}
       SPRING_MAIL_HOST: mailbox
       SPRING_MAIL_PORT: 1025
     depends_on:

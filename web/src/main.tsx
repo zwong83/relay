@@ -5,6 +5,7 @@ import {
   Ban,
   Bell,
   BellOff,
+  CalendarDays,
   Check,
   ChevronDown,
   ArrowUpRight,
@@ -42,6 +43,8 @@ import './brand.css'
 import './floating.css'
 import './messages.css'
 import './groups.css'
+import { CalendarPanel } from './calendar'
+import { CalendarReminders } from './calendar-details'
 import { GroupDetails } from './group-details'
 import { EmojiLibrary, SaveEmoji, WordEmoji } from './emoji'
 import { UserStatus } from './status'
@@ -438,6 +441,7 @@ function Modal({
 
 function Conversation({
   thread,
+  calendarOpen,
   threads,
   me,
   portraits,
@@ -448,6 +452,7 @@ function Conversation({
   details,
 }: {
   thread: Thread
+  calendarOpen: boolean
   threads: Thread[]
   me: string
   portraits: ReadonlyMap<string, string | undefined>
@@ -759,6 +764,7 @@ function Conversation({
     const mark = () => {
       bottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 10
       if (
+        !calendarOpen &&
         el.clientHeight > 0 &&
         document.visibilityState === 'visible' &&
         bottom.current &&
@@ -777,7 +783,7 @@ function Conversation({
       document.removeEventListener('visibilitychange', mark)
       el.removeEventListener('scroll', mark)
     }
-  }, [last?.id, thread.seen, me, peer, refresh, needsHistory])
+  }, [last?.id, thread.seen, me, peer, refresh, needsHistory, calendarOpen])
 
   const [checking, setChecking] = useState(false)
   const [receipt, setReceipt] = useState('')
@@ -1447,6 +1453,7 @@ function Conversation({
 
 type Panel =
   | 'Account'
+  | 'Calendar'
   | 'Contacts'
   | 'Requests'
   | 'Add contact'
@@ -1475,6 +1482,7 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
   }
   const [selection, setSelection] = useState('')
   const [panel, setPanel] = useState<Panel>()
+  const [calendar, setCalendar] = useState<{ peer?: string; date?: Date }>({})
   const [query, setQuery] = useState('')
   const [error, fail] = useState('')
   const [result, setResult] = useState<Lookup>()
@@ -1599,6 +1607,10 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
     if (matchMedia('(max-width: 760px)').matches) showDock(false)
     modal()
   }
+  function openCalendar(peer?: string, date?: Date) {
+    setCalendar({ peer, date })
+    modal('Calendar')
+  }
   async function run(path: string, after?: () => void, data: object = {}) {
     try {
       fail('')
@@ -1650,13 +1662,23 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
         {state === 'none' && !p.startsWith('~') && action('request', 'Connect', <UserPlus />)}
         {state === 'cooldown' && <small>Seven-day wait after decline</small>}
         {state === 'blocked' && action('unblock', 'Unblock')}
+        {state === 'connected' && (panel === 'Contacts' || panel === 'Conversation details') && (
+          <button
+            className="availability-link"
+            title={'View availability for ' + title}
+            aria-label={'View availability for ' + title}
+            onClick={() => openCalendar(p)}
+          >
+            <CalendarDays />
+          </button>
+        )}
         {state === 'connected' &&
           (panel === 'Conversation details' ? (
             action('remove', 'Remove', <UserMinus />)
           ) : (
-            <button onClick={() => open(p)}>
+            <button onClick={() => open(p)} aria-label="Message" title="Message">
               <MessageCircle />
-              Message
+              <span>Message</span>
             </button>
           ))}
         {(panel === 'Conversation details' || state === 'received') &&
@@ -1721,6 +1743,18 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
           <button title="Contacts" onClick={() => modal('Contacts')}>
             <UsersRound />
             <span>Contacts</span>
+          </button>
+          <button
+            title="Calendar"
+            aria-label="Calendar"
+            aria-description={
+              inbox.invitationCount ? inbox.invitationCount + ' pending invitations' : undefined
+            }
+            onClick={() => openCalendar()}
+          >
+            <CalendarDays />
+            <span>Calendar</span>
+            {!!inbox.invitationCount && <em>{inbox.invitationCount}</em>}
           </button>
           <button title="Requests" onClick={() => modal('Requests')}>
             <Inbox />
@@ -1840,6 +1874,7 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
         <Conversation
           key={current.peer + ':' + current.period_id}
           thread={current}
+          calendarOpen={panel === 'Calendar'}
           threads={inbox.threads}
           calls={calls}
           me={me}
@@ -1930,7 +1965,36 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
           />
         </Modal>
       )}
-      {panel && !joinKey && (
+      {!panel && !joinKey && !!inbox.calendarAlerts?.length && (
+        <CalendarReminders
+          me={me}
+          alerts={inbox.calendarAlerts}
+          open={(date) => openCalendar(undefined, date)}
+        />
+      )}
+      {panel === 'Calendar' && !joinKey && (
+        <CalendarPanel
+          self={self}
+          reminders={
+            !!inbox.calendarAlerts?.length && (
+              <CalendarReminders me={me} alerts={inbox.calendarAlerts} />
+            )
+          }
+          contacts={contacts.map(({ peer, title, avatar, status }) => ({
+            handle: peer,
+            display_name: title,
+            avatar,
+            status,
+          }))}
+          invitationCount={inbox.invitationCount ?? 0}
+          refresh={refresh}
+          close={() => modal()}
+          revision={inbox}
+          initialPeer={calendar.peer}
+          initialDate={calendar.date}
+        />
+      )}
+      {panel && panel !== 'Calendar' && !joinKey && (
         <Modal key={panel} title={panel} close={() => modal()}>
           {panel === 'Account' && (
             <>

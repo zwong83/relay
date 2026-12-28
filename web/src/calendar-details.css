@@ -1,0 +1,204 @@
+.calendar-reminders {
+  grid-row: 3;
+  grid-column: 1 / -1;
+  justify-self: center;
+  display: grid;
+  gap: 8px;
+  padding: 10px 4px 1px;
+  width: min(440px, 100%);
+  max-height: 24dvh;
+  overflow: auto;
+}
+
+.calendar-reminders > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 16px;
+  background: var(--raised);
+  border: 1px solid var(--edge);
+  box-shadow: var(--lift);
+}
+
+.calendar-reminders button:first-child {
+  text-align: start;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.calendar-reminders small {
+  display: block;
+  color: var(--accent);
+  margin-bottom: 2px;
+}
+
+.calendar-panel .calendar-reminders {
+  width: 100%;
+  max-height: 20dvh;
+  flex: none;
+  padding: 0;
+  gap: 0;
+}
+
+.calendar-panel .calendar-reminders > div {
+  background: var(--wash);
+  box-shadow: none;
+  border-radius: 0;
+  padding: 2px 12px;
+  justify-content: center;
+}
+
+.calendar-panel .calendar-reminders > div > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.calendar-panel .calendar-reminders svg {
+  color: var(--accent);
+  flex: none;
+}
+
+dialog.calendar-details {
+  width: min(480px, 100vw - 24px);
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  --pad: clamp(16px, 4vw, 24px);
+}
+
+.calendar-details header {
+  height: 58px;
+  padding-inline: var(--pad);
+  justify-content: space-between;
+}
+
+.calendar-details section {
+  padding: var(--pad);
+}
+
+.calendar-details [role='alert'] {
+  color: var(--danger);
+  padding-bottom: 12px;
+}
+
+.calendar-summary + .calendar-summary {
+  border-top: 1px solid var(--edge);
+  padding-top: var(--pad);
+  margin-top: var(--pad);
+}
+
+.calendar-summary > small {
+  display: inline-block;
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-size: 12px;
+  color: var(--accent);
+  background: var(--wash);
+  font-weight: 600;
+}
+
+.calendar-summary h2 {
+  font-size: 21px;
+  letter-spacing: -0.45px;
+  margin: 10px 0 16px;
+}
+
+.calendar-fact {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.calendar-fact svg {
+  width: 17px;
+  height: 17px;
+  color: var(--accent);
+  flex: none;
+}
+
+.calendar-summary p {
+  color: var(--dim);
+  white-space: pre-wrap;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.calendar-summary h3 {
+  border-top: 1px solid var(--edge);
+  margin: 12px 0 0;
+  padding-top: 16px;
+  font-size: 13px;
+}
+
+.calendar-summary ul {
+  list-style: none;
+  margin: 14px 0 20px;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.calendar-summary li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.calendar-summary li small {
+  display: block;
+  color: var(--dim);
+  font-weight: 400;
+  font-size: 12px;
+  margin-top: 3px;
+}
+
+.calendar-summary li > small {
+  margin-left: auto;
+  text-transform: capitalize;
+}
+
+.calendar-responses {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.calendar-summary button {
+  flex: 1;
+  justify-content: center;
+  border: 1px solid var(--edge);
+  font-size: 13px;
+  min-height: 42px;
+  padding: 8px 12px;
+}
+
+.calendar-summary .calendar-negative {
+  color: var(--danger);
+}
+
+@media (max-width: 430px) {
+  .row:has(.availability-link) {
+    padding-inline: 0;
+    gap: 8px;
+  }
+
+  .row .availability-link + button span {
+    display: none;
+  }
+}
+
+@media (max-width: 360px) {
+  .floating.shell.horizontal-shell .top-navigation > header {
+    display: none;
+  }
+  .calendar-responses button {
+    padding-inline: 6px;
+  }
+}

@@ -319,6 +319,8 @@ public class ChatServiceImpl implements ChatService {
         live.topic(me),
         "invitationCount",
         schedule.invitationCount(me),
+        "meetingWindows",
+        schedule.meetingWindows(me),
         "calendarAlerts",
         schedule.alerts(me));
   }

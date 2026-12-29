@@ -12,6 +12,7 @@ export type Self = Profile & {
 export type Device = { id: string; label: string; last_used: number; present: boolean }
 export type Invite = { room: string; title: string; inviter: string; expires: number }
 export type CalendarAlert = { id: string; title: string; start: number }
+export type MeetingWindow = { id: string; start: number; end: number }
 export type MeetingCard =
   | {
       id: string
@@ -79,6 +80,7 @@ export type Inbox = {
   invites: Invite[]
   invitationCount?: number
   calendarAlerts?: CalendarAlert[]
+  meetingWindows?: MeetingWindow[]
   restricted?: boolean
 }
 export type Send = {

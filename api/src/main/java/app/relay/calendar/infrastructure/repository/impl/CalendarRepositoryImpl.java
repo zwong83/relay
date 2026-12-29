@@ -5,6 +5,7 @@ import app.relay.calendar.infrastructure.mapper.CalendarMapper;
 import app.relay.calendar.model.record.Alert;
 import app.relay.calendar.model.record.Busy;
 import app.relay.calendar.model.record.InvitationPost;
+import app.relay.calendar.model.record.MeetingWindow;
 import app.relay.shared.infrastructure.persistence.RequiredRow;
 import java.util.Collection;
 import java.util.List;
@@ -132,5 +133,20 @@ public class CalendarRepositoryImpl implements CalendarRepository {
   @Override
   public List<Map<String, Object>> invitations(String actor, long now) {
     return mapper.invitations(actor, now);
+  }
+
+  @Override
+  public List<Map<String, Object>> meetings(String actor, long now, boolean history) {
+    return mapper.meetings(actor, now, history);
+  }
+
+  @Override
+  public List<MeetingWindow> meetingWindows(String actor, long now, long tomorrow) {
+    return mapper.meetingWindows(actor, now, tomorrow);
+  }
+
+  @Override
+  public String activeMeetingLocation(String id, String actor, long now) {
+    return mapper.activeMeetingLocation(id, actor, now);
   }
 }

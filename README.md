@@ -59,6 +59,12 @@ Open **Calendar** to see your month. Tap an event for details or tap a date with
 
 New events must start today or later in your browser's time zone. You can still view past events and choose any time today.
 
+Open **Meetings** from the main navigation to see meetings you organize or accept. Ongoing meetings appear first, followed by upcoming meetings grouped by local date with countdowns. Select a title for details. **Join** is available from the scheduled start until the end. **History** lists past meetings, newest first.
+
+Choose **New meeting** to schedule directly, or use **New event** in Calendar. Both share the same schedule. Open **Invitations** in Meetings or Calendar to accept, ignore or reject an invitation. The Meetings button shows a red count for pending invitations, a green dot while a meeting is in progress and a bell when a meeting reminder is due. The bell follows the alert time chosen for each meeting.
+
+Online meetings open a voice room with your microphone off. Choose **Unmute** to speak. In-person meetings show the room name and who has joined, without requesting microphone access. **Leave** exits the room without cancelling the meeting. Attendance is temporary. The API keeps the roster and signaling in memory, and browsers connect directly to each other for audio. As with direct calls, connectivity depends on network paths. Large rooms need more bandwidth because each browser connects to every other participant.
+
 Choose a connected contact and a date to compare your schedules side by side. Select a start time to check for conflicts, then choose **Create** to open the editor with that contact added. The server returns only merged **Busy** intervals for the contact, clipped to the selected day. It keeps titles, descriptions, locations, event types and participant names private. You can also open availability from **Contacts**.
 
 For a meeting, choose **Online** or enter a room name, then add participants. Each overlapping commitment adds a conflict warning to the affected participant. You can still send the invitation. Each guest gets a meeting card in their direct chat with the organizer. Open the card or **Calendar → Invitations** to see details and accept, ignore or reject. Accepting puts the meeting on your calendar. Ignoring privately clears the pending count and lets you respond later. Rejecting removes the invitation from the calendar. Organizers can cancel a meeting from its details. The chat card then shows the cancellation.

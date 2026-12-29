@@ -18,6 +18,8 @@ public interface CalendarService extends MeetingQueries {
 
   List<Event> invitations();
 
+  List<Event> meetings(boolean history);
+
   Event details(String id);
 
   List<Busy> availability(String peer, String date, String zone);

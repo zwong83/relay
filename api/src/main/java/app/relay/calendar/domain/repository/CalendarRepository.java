@@ -3,6 +3,7 @@ package app.relay.calendar.domain.repository;
 import app.relay.calendar.model.record.Alert;
 import app.relay.calendar.model.record.Busy;
 import app.relay.calendar.model.record.InvitationPost;
+import app.relay.calendar.model.record.MeetingWindow;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -59,4 +60,10 @@ public interface CalendarRepository {
   List<Map<String, Object>> calendar(String actor, long end, long start);
 
   List<Map<String, Object>> invitations(String actor, long now);
+
+  List<Map<String, Object>> meetings(String actor, long now, boolean history);
+
+  List<MeetingWindow> meetingWindows(String actor, long now, long tomorrow);
+
+  String activeMeetingLocation(String id, String actor, long now);
 }

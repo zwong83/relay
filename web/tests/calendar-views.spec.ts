@@ -65,6 +65,43 @@ async function openCalendar(page: Page, schedule = events) {
   return requests
 }
 
+test('Meetings update at the start and end and support in-person attendance', async ({ page }) => {
+  await openCalendar(page)
+  const meeting = {
+    ...events[0],
+    location: 'Cedar',
+    participants: [{ handle: 'alex', display_name: 'Alex Morgan', response: 'accepted' }],
+  }
+  await page.route('**/api/calendar/meetings', (route) => route.fulfill({ json: [meeting] }))
+  await page.route('**/api/calendar/meetings/event-0/join', (route) =>
+    route.fulfill({ json: { session: 'room' } }),
+  )
+  await page.clock.install({ time: new Date(at('09:59') + 30_000) })
+  await calendar(page).getByRole('button', { name: 'Close calendar' }).click()
+  await page.getByRole('navigation').getByRole('button', { name: 'Meetings', exact: true }).click()
+  const list = page.getByRole('dialog', { name: 'Meetings', exact: true })
+  const join = list.getByRole('button', { name: 'Join' })
+  await expect(list.getByText('Design review')).toBeVisible()
+  await expect(list.getByText('In under 1 min')).toBeVisible()
+  await expect(join).toHaveCount(0)
+  await list.getByText('Design review').click()
+  const details = page.getByRole('dialog', { name: 'Event details' })
+  await expect(details.getByText('Cedar')).toBeVisible()
+  await details.getByRole('button', { name: 'Close' }).click()
+  await page.clock.fastForward(61000)
+  await expect(list.getByText('In progress')).toBeVisible()
+  await join.click()
+  const room = page.getByRole('dialog', { name: 'Meeting room' })
+  await expect(room.getByText('Cedar')).toBeVisible()
+  await expect(room.getByText('Alex Morgan (you)')).toBeVisible()
+  await expect(room.getByRole('button', { name: 'Unmute' })).toHaveCount(0)
+  await page.clock.fastForward(90 * 60000)
+  await expect(room).toHaveCount(0)
+  await expect(list.getByText('No upcoming meetings')).toBeVisible()
+  await list.getByRole('button', { name: 'Close meetings' }).click()
+  await expect(page.getByRole('navigation')).toBeVisible()
+})
+
 test('Personal calendar shows every event kind and switches month, week and day', async ({
   page,
 }, info) => {
@@ -144,6 +181,14 @@ test('A narrow calendar keeps controls in view and dates open their agenda', asy
   const view = calendar(page)
   await expect(view.getByRole('button', { name: 'New event' })).toBeVisible()
   await expect(view.getByRole('button', { name: 'Invitations' })).toBeVisible()
+  await expect(view.getByRole('button', { name: 'Meetings', exact: true })).toHaveCount(0)
+  for (const width of [375, 390, 461]) {
+    await page.setViewportSize({ width, height: 680 })
+    expect(await view.locator('.cal-top').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    )
+  }
+  await page.setViewportSize({ width: 320, height: 680 })
   const card = view.getByRole('button', { name: /Design review/ })
   await expect(card).toHaveAccessibleName(/Design review · 10:00/)
   expect((await card.locator('strong').boundingBox())!.width).toBeGreaterThan(25)

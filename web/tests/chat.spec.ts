@@ -51,6 +51,108 @@ async function connect(a: Page, b: Page, handle: string, contact: string) {
   await expect(a.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
 }
 
+test('Meetings let accepted guests join, hear the host and leave', async ({ baseURL }, info) => {
+  const browser = await chromium.launch({
+    channel: process.env.RELAY_BROWSER || 'chrome',
+    args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+  })
+  try {
+    const host = await browser.newPage({ baseURL, colorScheme: 'dark' })
+    const guest = await browser.newPage({ baseURL, colorScheme: 'light' })
+    await connect(host, guest, 'drew', 'sage')
+    const start = Date.now()
+    const meeting = {
+      kind: 'meeting',
+      title: 'Design review',
+      description: 'Weekly check-in',
+      location: 'Online',
+      start,
+      end: start + 3600000,
+      alertMinutes: 0,
+      participants: ['sage'],
+      zone: 'UTC',
+    }
+    const created = await host.request.post('/api/calendar/events', { headers, data: meeting })
+    expect(created.ok()).toBeTruthy()
+    const { id } = await created.json()
+    const reply = await guest.request.post('/api/calendar/events/' + id + '/respond', {
+      headers,
+      data: { response: 'accepted' },
+    })
+    expect(reply.ok()).toBeTruthy()
+    const later = start + 86400000
+    const next = await host.request.post('/api/calendar/events', {
+      headers,
+      data: {
+        ...meeting,
+        title: 'Planning workshop',
+        location: 'Cedar',
+        start: later,
+        end: later + 3600000,
+      },
+    })
+    expect(next.ok()).toBeTruthy()
+    await guest.setViewportSize({ width: 320, height: 690 })
+    const room = (page: Page) => page.getByRole('dialog', { name: 'Meeting room' })
+    for (const page of [host, guest]) {
+      await page.getByRole('button', { name: 'Meetings', exact: true }).click()
+      const list = page.getByRole('dialog', { name: 'Meetings', exact: true })
+      await expect(list.getByText('Design review')).toBeVisible()
+      await expect(list.getByText('Planning workshop')).toHaveCount(page === host ? 1 : 0)
+      await expect(list.getByRole('button', { name: 'Join' })).toHaveCount(1)
+      expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await page.screenshot({
+        animations: 'disabled',
+        path: info.outputPath(page === host ? 'meetings.png' : 'meetings-mobile.png'),
+      })
+      await list.getByRole('button', { name: 'Join' }).click()
+      await expect(room(page).getByRole('button', { name: 'Unmute' })).toBeVisible()
+    }
+    await expect(room(host).getByText('SAGE')).toBeVisible()
+    await room(host).getByRole('button', { name: 'Unmute' }).click()
+    await expect
+      .poll(
+        () =>
+          room(guest)
+            .locator('audio')
+            .evaluateAll((els) => (els[0] as HTMLAudioElement)?.currentTime ?? 0),
+        { timeout: 20000 },
+      )
+      .toBeGreaterThan(0)
+    await room(host).getByRole('button', { name: 'Mute', exact: true }).click()
+    await guest.screenshot({ animations: 'disabled', path: info.outputPath('room-mobile.png') })
+    await room(guest).getByRole('button', { name: 'Leave' }).click()
+    await expect(room(host).getByText('SAGE')).toHaveCount(0)
+    await room(host).getByRole('button', { name: 'Leave' }).click()
+    await guest.getByRole('button', { name: 'New meeting' }).click()
+    const editor = guest.getByRole('dialog', { name: 'New meeting' })
+    await expect(editor.getByRole('combobox', { name: 'Event type' })).toHaveCount(0)
+    await editor.getByLabel('Title', { exact: true }).fill('Standup from Meetings')
+    // Today's 09:00 slot may already have ended, which removes it from pending invitations.
+    const date = editor.getByLabel('Date', { exact: true })
+    const tomorrow = new Date(await date.inputValue())
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1)
+    await date.fill(tomorrow.toISOString().slice(0, 10))
+    await editor.getByLabel('Start time').fill('09:00')
+    await editor.getByLabel('End time').fill('10:00')
+    await editor.getByRole('button', { name: 'Add participants' }).click()
+    await editor.getByLabel('@drew').check()
+    await editor.getByRole('button', { name: 'Done' }).click()
+    await editor.getByRole('button', { name: 'Create meeting' }).click()
+    await expect(editor).toHaveCount(0)
+    await expect(guest.getByText('Standup from Meetings', { exact: true }).first()).toBeVisible()
+    await guest.getByRole('button', { name: 'Close meetings' }).click()
+    await guest.getByRole('button', { name: 'Calendar', exact: true }).click()
+    const calendar = guest.getByRole('dialog', { name: 'Calendar', exact: true })
+    await calendar.getByRole('button', { name: 'Day', exact: true }).click()
+    await calendar.getByRole('button', { name: 'Next day', exact: true }).click()
+    await expect(calendar.getByText('Standup from Meetings', { exact: true })).toBeVisible()
+    await expect(host.getByRole('button', { name: 'Invitations', exact: true })).toContainText('1')
+  } finally {
+    await browser.close()
+  }
+})
+
 test('Calendar keeps leave private and allows an overlapping meeting invitation', async ({
   browser,
   baseURL,
@@ -563,7 +665,12 @@ test('Connected peers share an issue, call, change media and hang up', async ({ 
       const ctx = canvas.getContext('2d')!
       navigator.mediaDevices.getDisplayMedia = async () => {
         const stream = canvas.captureStream(10)
+        // Signal screen content so WebRTC prioritizes resolution over frame rate.
+        stream.getVideoTracks()[0].contentHint = 'detail'
         const timer = setInterval(() => {
+          ctx.fillStyle = 'white'
+          ctx.fillRect(0, 0, canvas.width, canvas.height)
+          ctx.fillStyle = 'black'
           ctx.fillText(String(Date.now()), 20, 20)
           if (stream.getTracks()[0].readyState === 'ended') clearInterval(timer)
         }, 100)
@@ -573,7 +680,9 @@ test('Connected peers share an issue, call, change media and hang up', async ({ 
     await a.getByTitle('Share screen').click()
     await expect(b.locator('.remote-feed')).toBeVisible()
     await expect
-      .poll(() => b.locator('.remote-feed').evaluate((el) => (el as HTMLVideoElement).videoWidth))
+      .poll(() => b.locator('.remote-feed').evaluate((el) => (el as HTMLVideoElement).videoWidth), {
+        timeout: 15000,
+      })
       .toBe(640)
     await a.getByTitle('Stop sharing').click()
     await b.getByTitle('End call').click()

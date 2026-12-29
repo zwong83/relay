@@ -153,11 +153,69 @@ class ChatTest {
   }
 
   @Test
+  void meetingListAndRoomRequireAcceptedMembershipAndAnActiveTimeSlot() throws Exception {
+    connect();
+    long now = clock.millis();
+    String list = "calendar/meetings";
+    String events = "calendar/events";
+    var future = postAs(A, events, plan("meeting", now + 90 * Rules.DAY, now + 91 * Rules.DAY));
+    String later = future.path("id").asText();
+    api(A, list + "/" + later + "/join", Map.of(), 409);
+    var activity = postAs(A, events, plan("activity", now, now + HOUR));
+    api(A, list + "/" + activity.path("id").asText() + "/join", Map.of(), 409);
+    String id = postAs(A, events, plan("meeting", now, now + HOUR, B)).path("id").asText();
+    String room = list + "/" + id;
+    String history = list + "?history=true";
+    assertEquals(0, api(A, history, null, 200).size());
+    var windows = api(A, "inbox", null, 200).path("meetingWindows");
+    assertEquals(1, windows.size());
+    assertEquals(id, windows.at("/0/id").asText());
+    assertEquals(0, api(B, "inbox", null, 200).path("meetingWindows").size());
+    var mine = api(A, list, null, 200);
+    assertEquals(2, mine.size());
+    assertEquals(id, mine.at("/0/id").asText());
+    assertEquals(later, mine.at("/1/id").asText());
+    for (String other : List.of(B, C)) {
+      assertEquals(0, api(other, list, null, 200).size());
+      api(other, room + "/join", Map.of(), 409);
+    }
+    postAs(B, events + "/" + id + "/respond", Map.of("response", "accepted"));
+    assertEquals(1, api(B, list, null, 200).size());
+    var host = postAs(A, room + "/join", Map.of());
+    var guest = postAs(B, room + "/join", Map.of());
+    api(B, room + "/sync", host, 409);
+    var peers = postAs(A, room + "/sync", host);
+    assertEquals(B, peers.at("/0/handle").asText());
+    postAs(
+        A,
+        room + "/sync",
+        Map.of(
+            "session",
+            host.get("session"),
+            "descriptions",
+            Map.of(guest.path("session").asText(), "v=0 offer")));
+    assertEquals("v=0 offer", postAs(B, room + "/sync", guest).at("/0/description").asText());
+    postAs(B, room + "/leave", guest);
+    assertEquals(0, postAs(A, room + "/sync", host).size());
+    db.update("update calendar_events set starts_at=?, ends_at=? where id=?", now - HOUR, now, id);
+    api(A, room + "/sync", host, 409);
+    api(B, room + "/join", Map.of(), 409);
+    assertEquals(0, api(B, list, null, 200).size());
+    assertEquals(id, api(A, history, null, 200).at("/0/id").asText());
+    assertEquals(id, api(B, history, null, 200).at("/0/id").asText());
+    assertEquals(0, api(C, history, null, 200).size());
+    assertEquals(0, api(B, "inbox", null, 200).path("meetingWindows").size());
+    postAs(A, events + "/" + later + "/cancel", Map.of());
+    assertEquals(0, api(A, list, null, 200).size());
+  }
+
+  @Test
   void eventStartCannotPrecedeLocalMidnight() throws Exception {
     connect();
     for (String name : List.of("Asia/Kuala_Lumpur", "America/Los_Angeles")) {
       ZoneId zone = ZoneId.of(name);
-      long today = LocalDate.now(clock.withZone(zone)).atStartOfDay(zone).toInstant().toEpochMilli();
+      long today =
+          LocalDate.now(clock.withZone(zone)).atStartOfDay(zone).toInstant().toEpochMilli();
       var meeting = plan("meeting", today - 1, today + HOUR, B);
       meeting.put("zone", name);
       api(A, "calendar/events", meeting, 409);
@@ -165,7 +223,11 @@ class ChatTest {
       leave.put("zone", name);
       postAs(A, "calendar/events", leave);
     }
-    api(A, "calendar/events", plan("activity", clock.millis() - 2 * Rules.DAY, clock.millis()), 409);
+    api(
+        A,
+        "calendar/events",
+        plan("activity", clock.millis() - 2 * Rules.DAY, clock.millis()),
+        409);
     var holiday = plan("holiday", JAN2, JAN2 + Rules.DAY);
     holiday.put("zone", "Moon");
     api(A, "calendar/events", holiday, 409);

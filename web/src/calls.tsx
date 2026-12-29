@@ -43,7 +43,7 @@ function announce(s: Session) {
 }
 
 // Send a single complete description so no candidates are delivered out of order.
-async function gather(pc: RTCPeerConnection) {
+export async function gather(pc: RTCPeerConnection) {
   await pc.setLocalDescription()
   if (pc.iceGatheringState !== 'complete')
     await new Promise<void>((resolve) => {
@@ -61,7 +61,7 @@ async function gather(pc: RTCPeerConnection) {
   return pc.localDescription!.sdp
 }
 
-function Sound({ stream }: { stream: MediaStream }) {
+export function Sound({ stream }: { stream: MediaStream }) {
   const ref = useRef<HTMLAudioElement>(null)
   const [blocked, setBlocked] = useState(false)
   useEffect(() => {

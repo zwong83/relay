@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { BellRing, CalendarDays, Check, ChevronRight, Clock3, MapPin, Video, X } from 'lucide-react'
 import { call, type CalendarAlert, type MeetingCard } from './api'
 import { Avatar } from './brand'
+import { MeetingJoin } from './meeting-room'
 import { timeLabel, type CalendarEvent, type EventKind } from './calendar-model'
 import './calendar-details.css'
 
@@ -76,6 +77,9 @@ function EventSummary({
         </div>
       )}
       {description && <p>{description}</p>}
+      {kind === 'meeting' && (owner || response === 'accepted') && (
+        <MeetingJoin event={event} me={me} />
+      )}
       {participants.length > 0 && (
         <>
           <h3>Participants · {participants.length}</h3>
@@ -110,6 +114,7 @@ function EventSummary({
         </div>
       )}
       {owner &&
+        (kind !== 'meeting' || event.end > Date.now()) &&
         (confirm ? (
           <>
             <p>Cancel this event for everyone? This cannot be undone.</p>
@@ -303,15 +308,7 @@ export function CalendarDetails({
   )
 }
 
-export function CalendarReminders({
-  me,
-  alerts,
-  open,
-}: {
-  me: string
-  alerts: CalendarAlert[]
-  open?: (date: Date) => void
-}) {
+export function useCalendarReminders(me: string, alerts: CalendarAlert[]) {
   const key = 'relay.reminders.' + me
   const [dismissed, setDismissed] = useState<Record<string, number>>(() => {
     try {
@@ -335,13 +332,21 @@ export function CalendarReminders({
   const visible = alerts.filter(
     (item) => dismissed[item.id] !== item.start && item.start > Date.now(),
   )
+  return { visible, dismiss }
+}
+
+export function CalendarReminders({
+  visible,
+  dismiss,
+  open,
+}: ReturnType<typeof useCalendarReminders> & { open?: (item: CalendarAlert) => void }) {
   if (!visible.length) return null
   return (
     <div className="calendar-reminders">
       {visible.map((item) => (
         <div key={item.id} role="status">
           {open ? (
-            <button onClick={() => open(new Date(item.start))}>
+            <button onClick={() => open(item)}>
               <BellRing />
               <span>
                 <small>Starting at {timeLabel(item.start)}</small>

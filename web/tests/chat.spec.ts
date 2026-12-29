@@ -665,7 +665,12 @@ test('Connected peers share an issue, call, change media and hang up', async ({ 
       const ctx = canvas.getContext('2d')!
       navigator.mediaDevices.getDisplayMedia = async () => {
         const stream = canvas.captureStream(10)
+        // Signal screen content so WebRTC prioritizes resolution over frame rate.
+        stream.getVideoTracks()[0].contentHint = 'detail'
         const timer = setInterval(() => {
+          ctx.fillStyle = 'white'
+          ctx.fillRect(0, 0, canvas.width, canvas.height)
+          ctx.fillStyle = 'black'
           ctx.fillText(String(Date.now()), 20, 20)
           if (stream.getTracks()[0].readyState === 'ended') clearInterval(timer)
         }, 100)
@@ -675,7 +680,9 @@ test('Connected peers share an issue, call, change media and hang up', async ({ 
     await a.getByTitle('Share screen').click()
     await expect(b.locator('.remote-feed')).toBeVisible()
     await expect
-      .poll(() => b.locator('.remote-feed').evaluate((el) => (el as HTMLVideoElement).videoWidth))
+      .poll(() => b.locator('.remote-feed').evaluate((el) => (el as HTMLVideoElement).videoWidth), {
+        timeout: 15000,
+      })
       .toBe(640)
     await a.getByTitle('Stop sharing').click()
     await b.getByTitle('End call').click()

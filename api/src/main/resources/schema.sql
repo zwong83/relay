@@ -139,3 +139,41 @@ create table if not exists trail (
   auth boolean not null
 );
 create index if not exists audit_time on trail(at_ms);
+
+create table if not exists notification_apps (
+  id varchar(36) primary key, name text not null, token_hash varchar(64) unique
+);
+create table if not exists notification_maintainers (
+  app varchar(36) references notification_apps on delete cascade,
+  handle varchar(30) references accounts on delete cascade,
+  primary key(app,handle)
+);
+create index if not exists notification_by_maintainer on notification_maintainers(handle);
+create table if not exists notification_audience (
+  app varchar(36) references notification_apps on delete cascade,
+  recipient varchar(30) references accounts on delete cascade,
+  primary key(app,recipient)
+);
+create table if not exists notification_channels (
+  id varchar(38) primary key, app varchar(36) not null references notification_apps,
+  name text not null, description text not null, avatar text not null
+);
+alter table notification_channels add column if not exists revision bigint not null default 0;
+create table if not exists notification_templates (
+  id varchar(36) primary key, channel varchar(38) not null references notification_channels,
+  name text not null, layout text not null
+);
+create table if not exists notification_threads (
+  channel varchar(38) references notification_channels,
+  recipient varchar(30) references accounts on delete cascade,
+  seen bigint not null default 0, muted boolean not null default false, pinned_at bigint not null default 0,
+  primary key(channel,recipient)
+);
+create index if not exists notification_inbox on notification_threads(recipient);
+create table if not exists notifications (
+  id bigint generated always as identity primary key, app varchar(36) not null references notification_apps,
+  event_id varchar(128) not null, fingerprint varchar(64) not null, channel varchar(38) not null,
+  recipient varchar(30) not null, snapshot text not null, sent bigint not null,
+  unique(app,event_id), foreign key(channel,recipient) references notification_threads on delete cascade
+);
+create index if not exists notification_history on notifications(channel,recipient,id);

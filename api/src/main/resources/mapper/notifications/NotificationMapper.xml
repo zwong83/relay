@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="app.relay.notifications.infrastructure.mapper.NotificationMapper">
+  <select id="apps" resultType="map">
+    select id,name,(token_hash is not null) as enabled from notification_apps
+    <if test="!reviewer">
+      where id in (select app from notification_maintainers where handle=#{handle})
+    </if>
+    order by name,id
+  </select>
+
+  <select id="assignments" resultType="string">
+    select app from notification_maintainers where handle=#{handle} order by app
+  </select>
+
+  <select id="maintainers" resultType="map">
+    select a.handle,a.display_name,a.avatar from notification_maintainers m
+    join accounts a on a.handle=m.handle where m.app=#{app} order by a.handle
+  </select>
+
+  <insert id="addMaintainer">
+    insert into notification_maintainers(app,handle)
+    select #{app},a.handle from accounts a where a.handle=#{handle} and not a.reviewer
+      and not exists(select 1 from notification_maintainers where app=#{app} and handle=#{handle})
+  </insert>
+
+  <delete id="removeMaintainer">
+    delete from notification_maintainers where app=#{app} and handle=#{handle}
+  </delete>
+
+  <update id="touchChannel">
+    update notification_channels set revision=revision+1 where id=#{id}
+  </update>
+
+  <insert id="createApp">
+    insert into notification_apps(id,name) values(#{id},#{name})
+  </insert>
+
+  <select id="lockApp" resultType="string">
+    select id from notification_apps where id=#{id} for update
+  </select>
+
+  <select id="authenticate" resultType="string">
+    select id from notification_apps where token_hash=#{hash} for update
+  </select>
+
+  <update id="token">
+    update notification_apps set token_hash=#{hash} where id=#{id}
+  </update>
+
+  <select id="firstRecipient" resultType="string">
+    select recipient from notification_audience where app=#{app} order by recipient limit 1
+  </select>
+
+  <select id="existingRecipients" resultType="string">
+    select recipient from notification_audience where app=#{app} and recipient in
+    <foreach collection="handles" item="handle" open="(" separator="," close=")">#{handle}</foreach>
+  </select>
+
+  <sql id="recipientFilter">
+    where r.app=#{app}
+    <if test="query != ''">
+      and (position(lower(#{query}) in lower(r.recipient)) &gt; 0
+        or position(lower(#{query}) in lower(a.display_name)) &gt; 0)
+    </if>
+  </sql>
+
+  <select id="recipientCount" resultType="int">
+    select count(*) from notification_audience r
+    <if test="query != ''">join accounts a on a.handle=r.recipient</if>
+    <include refid="recipientFilter"/>
+  </select>
+
+  <select id="recipients" resultType="map">
+    select r.recipient as handle,a.display_name
+    from notification_audience r join accounts a on a.handle=r.recipient
+    <include refid="recipientFilter"/>
+    order by r.recipient limit #{limit} offset #{offset}
+  </select>
+
+  <delete id="removeRecipient">
+    delete from notification_audience where app=#{app} and recipient=#{recipient}
+  </delete>
+
+  <insert id="grantRecipient">
+    insert into notification_audience(app,recipient) values(#{app},#{recipient})
+  </insert>
+
+  <select id="channels" resultType="map">
+    select id,name,description,avatar,revision from notification_channels where app=#{app} order by name,id
+  </select>
+
+  <select id="channel" resultType="map">
+    select id,name,description,avatar,revision from notification_channels where app=#{app} and id=#{id}
+  </select>
+
+  <insert id="createChannel">
+    insert into notification_channels(id,app,name,description,avatar) values(#{id},#{app},#{name},#{description},#{avatar})
+  </insert>
+
+  <update id="updateChannel">
+    update notification_channels set name=#{name},description=#{description},avatar=#{avatar},revision=revision+1 where id=#{id}
+  </update>
+
+  <select id="subscribers" resultType="string">
+    select recipient from notification_threads where channel=#{channel}
+  </select>
+
+  <select id="templates" resultType="map">
+    select t.id,t.channel,t.name,t.layout from notification_templates t
+    join notification_channels c on c.id=t.channel where c.app=#{app} order by t.name,t.id
+  </select>
+
+  <select id="template" resultType="map">
+    select id,name,layout from notification_templates where channel=#{channel} and id=#{id}
+  </select>
+
+  <insert id="createTemplate">
+    insert into notification_templates(id,channel,name,layout) values(#{id},#{channel},#{name},#{layout})
+  </insert>
+
+  <update id="updateTemplate">
+    update notification_templates set name=#{name},layout=#{layout} where id=#{id}
+  </update>
+
+  <select id="prior" resultType="map">
+    select id,fingerprint,sent from notifications where app=#{app} and event_id=#{event}
+  </select>
+
+  <select id="receipt" resultType="map">
+    select id,channel,recipient,sent,event_id from notifications where app=#{app} and id=#{id}
+  </select>
+
+  <insert id="ensureThread">
+    insert into notification_threads(channel,recipient) select #{channel},#{recipient}
+    where not exists(select 1 from notification_threads where channel=#{channel} and recipient=#{recipient})
+  </insert>
+
+  <insert id="publish">
+    insert into notifications(app,channel,recipient,event_id,fingerprint,sent,snapshot)
+    values(#{app},#{channel},#{recipient},#{event},#{fingerprint},#{sent},#{snapshot})
+  </insert>
+
+  <select id="threads" resultType="map">
+    select c.id as peer,c.name as title,c.description,c.avatar,t.muted,t.pinned_at,t.seen,
+    (select count(*) from notifications n where n.channel=t.channel and n.recipient=t.recipient and n.id&gt;t.seen) as unread
+    from notification_threads t join notification_channels c on c.id=t.channel where t.recipient=#{me}
+  </select>
+
+  <select id="history" resultType="map">
+    select n.id,n.snapshot,n.sent,c.name from notifications n join notification_channels c on c.id=n.channel
+    where n.channel=#{channel} and n.recipient=#{me} and n.id&lt;#{before} order by n.id desc limit 50
+  </select>
+
+  <update id="read">
+    update notification_threads set seen=greatest(seen,#{id}) where channel=#{channel} and recipient=#{me}
+    and exists(select 1 from notifications where id=#{id} and channel=#{channel} and recipient=#{me})
+  </update>
+
+  <update id="mute">
+    update notification_threads set muted=#{muted} where channel=#{channel} and recipient=#{me}
+  </update>
+
+  <update id="pin">
+    update notification_threads set pinned_at=#{time} where channel=#{channel} and recipient=#{me}
+  </update>
+
+</mapper>

@@ -7,6 +7,7 @@ An invite-based messaging app built with React, Java and Elixir. Relay supports 
 - Email-verified registration, password sign-in and reset, profile editing, device sessions and session revocation
 - Contact requests, acceptance, cancellation, decline, removal and blocking
 - Persistent direct and group messages, paginated history, individual read positions and per-tab drafts
+- [Notification studio and publishing API](notifications.md) for read-only app conversations with custom profiles, standard cards, previews, mute and pin
 - Retry of an uncertain submission without duplicate messages
 - Message replies, edits, recall for everyone, forwarding, copying and multiple selection
 - Emoji in messages, reusable custom word badges and live reactions with counts and names
@@ -35,7 +36,15 @@ The browser reads an inbox snapshot from the API. After a database transaction c
 
 Each inbox thread includes its latest 50 messages; older history is loaded in pages of 50. A group member can read messages sent after the start of their current membership period. Leaving or removal ends access, and rejoining starts a new period.
 
-The API encrypts message bodies, attachment contents, reaction text, saved emoji text, and support evidence and outcomes before database storage using `RELAY_CONTENT_KEY`. The API needs the same key after every restart to read that content. Call media travels between browsers. The API keeps call signaling and typing presence in memory. Calls currently use no configured STUN/TURN servers, so connectivity depends on the browsers' network paths.
+The API encrypts message bodies, notification layouts and delivery snapshots, attachment contents, reaction text, saved emoji text, and support evidence and outcomes before database storage using `RELAY_CONTENT_KEY`. The API needs the same key after every restart to read that content. Call media travels between browsers. The API keeps call signaling and typing presence in memory. Calls currently use no configured STUN/TURN servers, so connectivity depends on the browsers' network paths.
+
+### App notifications
+
+As a reviewer, open **Account settings → Notification studio**. Create an application and enter approved Relay usernames. Keep **Standard card** selected, set the channel picture, name and description in **Profile**, then select **Save channel**. **API JSON** shows the card and a sample request with the generated channel ID. Issue a server token in **Access**.
+
+To share an application, select **Maintainers**, enter an existing Relay username and choose **Add maintainer**. Maintainers can create and edit the application's channels and templates. Reviewers and maintainers can use **Recipients** to add or remove users. Each edit changes only the specified usernames, so teammates can update different recipients at the same time. Add up to 100 usernames per request with no fixed total limit. Search by username or display name and browse 50 recipients per page. Reviewers manage the team and API tokens.
+
+A channel appears with the first message delivered to a recipient. Recipients can read, pin or mute it. Muting hides previews and keeps unread counts. Send `channelId`, `recipientId`, `eventId` and `title` to `POST /api/v1/notifications`. The [publishing guide](notifications.md) covers optional card details, authentication and compatibility with existing templates.
 
 ### Java API layout
 

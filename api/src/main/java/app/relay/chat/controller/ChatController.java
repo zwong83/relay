@@ -52,7 +52,7 @@ public class ChatController {
   }
 
   @GetMapping("/threads/{peer}")
-  public List<Entry> older(@PathVariable String peer, @RequestParam long before) {
+  public List<?> older(@PathVariable String peer, @RequestParam long before) {
     return service.older(peer, before);
   }
 

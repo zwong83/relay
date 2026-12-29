@@ -13,7 +13,7 @@ export default defineConfig({
         RELAY_CONTENT_KEY: randomUUID(),
         RELAY_HOLIDAYS: '2029-05-01',
         RELAY_INVITES:
-          'alex@relay.test,maya@relay.test,noah@relay.test,iris@relay.test,taylor@relay.test,fran@relay.test,liam@relay.test,devon@relay.test,skye@relay.test,jules@relay.test,remy@relay.test,kai@relay.test,alice@relay.test,bruno@relay.test,zoe@relay.test,lin.chen@relay.test,amir@relay.test,anna@relay.test,felix@relay.test,ada@relay.test,ren@relay.test,sol@relay.test,drew@relay.test,sage@relay.test',
+          'alex@relay.test,maya@relay.test,noah@relay.test,iris@relay.test,taylor@relay.test,fran@relay.test,liam@relay.test,devon@relay.test,skye@relay.test,jules@relay.test,remy@relay.test,kai@relay.test,alice@relay.test,bruno@relay.test,zoe@relay.test,lin.chen@relay.test,amir@relay.test,anna@relay.test,felix@relay.test,ada@relay.test,ren@relay.test,sol@relay.test,drew@relay.test,sage@relay.test,robin@relay.test',
         SPRING_DATASOURCE_URL:
           process.env.RELAY_TEST_POSTGRES === 'yes'
             ? 'jdbc:postgresql://127.0.0.1:4323/relay_test'

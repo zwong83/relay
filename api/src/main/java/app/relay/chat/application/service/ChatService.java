@@ -23,7 +23,7 @@ public interface ChatService {
 
   List<Typist> typists(String peer);
 
-  List<Entry> older(String peer, long before);
+  List<?> older(String peer, long before);
 
   Object inbox();
 

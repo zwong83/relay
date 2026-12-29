@@ -72,9 +72,14 @@ public class AccessServiceImpl implements AccessService {
   }
 
   @Override
+  public boolean isReviewer(String handle) {
+    return repository.isReviewer(handle);
+  }
+
+  @Override
   public String admin() {
     var me = me();
-    check(repository.isReviewer(me), "Reviewer access required.");
+    check(isReviewer(me), "Reviewer access required.");
     return me;
   }
 

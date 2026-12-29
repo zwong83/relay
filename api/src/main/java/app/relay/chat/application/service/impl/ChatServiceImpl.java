@@ -33,6 +33,7 @@ import app.relay.emoji.api.Reactions;
 import app.relay.emoji.model.record.Reaction;
 import app.relay.emoji.model.record.Symbol;
 import app.relay.groups.api.GroupAccess;
+import app.relay.notifications.api.NotificationInbox;
 import app.relay.shared.application.Upload;
 import app.relay.updates.api.LiveUpdates;
 import java.io.IOException;
@@ -69,6 +70,7 @@ public class ChatServiceImpl implements ChatService {
   private final Reactions emoji;
   private final MentionService mentions;
   private final MeetingQueries schedule;
+  private final NotificationInbox notifications;
 
   public ChatServiceImpl(
       ChatRepository repository,
@@ -81,7 +83,9 @@ public class ChatServiceImpl implements ChatService {
       TypingPresence typing,
       Reactions emoji,
       MentionService mentions,
-      MeetingQueries schedule) {
+      MeetingQueries schedule,
+      NotificationInbox notifications) {
+    this.notifications = notifications;
     this.repository = repository;
     this.clock = clock;
     this.content = content;
@@ -151,6 +155,7 @@ public class ChatServiceImpl implements ChatService {
   }
 
   private Window access(String me, String peer, boolean lock) {
+    check(!peer.startsWith("n-"), "Notifications are read-only.");
     if (peer.startsWith("g-")) {
       long closed = repository.roomStatus(peer, lock);
       check(closed == 0 || closed > clock.millis() - 30 * DAY, "Archive expired.");
@@ -253,8 +258,9 @@ public class ChatServiceImpl implements ChatService {
   }
 
   @Override
-  public List<Entry> older(String peer, long before) {
+  public List<?> older(String peer, long before) {
     var me = access.me();
+    if (peer.startsWith("n-")) return notifications.history(me, peer, before);
     return page(access(me, peer, false), before, me);
   }
 
@@ -307,6 +313,8 @@ public class ChatServiceImpl implements ChatService {
       load(view, me, new Window(id, (long) view.get("since_id"), closed));
       threads.add(view);
     }
+    self.put("notificationApps", notifications.assignments(me));
+    threads.addAll(notifications.inbox(me));
     var invites = repository.invitations(me, clock.millis());
     return Map.of(
         "self",
@@ -597,6 +605,11 @@ public class ChatServiceImpl implements ChatService {
   @Override
   public void mute(String peer, MuteInput input) {
     String me = access.me();
+    if (peer.startsWith("n-")) {
+      check(input.muted() != null, "Choose whether to mute.");
+      notifications.mute(me, peer, input.muted());
+      return;
+    }
     check(peer.startsWith("g-"), "Choose a group.");
     check(input.muted() != null, "Choose whether to mute this group.");
     var w = access(me, peer, true);
@@ -608,6 +621,10 @@ public class ChatServiceImpl implements ChatService {
   public void pin(String peer, PinInput input) {
     var me = access.me();
     check(input.pinned() != null, "Choose whether to pin this conversation.");
+    if (peer.startsWith("n-")) {
+      notifications.pin(me, peer, input.pinned());
+      return;
+    }
     var w = access(me, peer, true);
     check(
         peer.startsWith("g-") || access.connected(me, peer) || repository.hasPosts(w.channel),
@@ -624,6 +641,10 @@ public class ChatServiceImpl implements ChatService {
   @Override
   public void read(String peer, long id) {
     String me = access.me();
+    if (peer.startsWith("n-")) {
+      notifications.read(me, peer, id);
+      return;
+    }
     var w = access(me, peer, true);
     check(id > w.since && repository.containsPost(w.channel, id), "Message unavailable.");
     if (repository.hasPosition(me, w.channel)) {

@@ -42,6 +42,8 @@ import './brand.css'
 import './floating.css'
 import './messages.css'
 import './groups.css'
+import { NotificationConversation } from './notifications'
+import { NotificationStudio } from './notification-studio'
 import { CalendarPanel } from './calendar'
 import { CalendarReminders, MeetingMessage, useCalendarReminders } from './calendar-details'
 import { MeetingButton, Meetings } from './meetings'
@@ -192,7 +194,11 @@ function ConversationAvatar({
     null,
   )
   const last = previewMessage(thread)
-  const emptyPreview = thread.muted ? 'Muted · Mentions only' : undefined
+  const emptyPreview = thread.muted
+    ? thread.kind === 'notification'
+      ? 'Muted'
+      : 'Muted · Mentions only'
+    : undefined
   // A hover preview belongs to the avatar's previous position in the stack.
   useLayoutEffect(() => setPosition(null), [index, expanded])
   useEffect(() => {
@@ -301,6 +307,7 @@ function ConversationAvatar({
             <span className="avatar-name">
               <span className="contact-name">
                 <span>{thread.title}</span>
+                {thread.kind === 'notification' && <span className="nt-app">APP</span>}
                 <UserStatus status={thread.status} />
               </span>
               <small>
@@ -345,6 +352,7 @@ function ConversationAvatar({
           >
             <strong>
               {last.name}
+              {thread.kind === 'notification' && <span className="nt-app">APP</span>}
               <UserStatus
                 status={
                   thread.members?.find((m) => m.handle === last.author)?.status ?? thread.status
@@ -367,7 +375,13 @@ function ConversationAvatar({
                   {thread.title}
                   <UserStatus status={thread.status} />
                 </strong>
-                <small>{thread.members ? visibilityLabel(thread) : '@' + thread.peer}</small>
+                <small>
+                  {thread.kind === 'notification'
+                    ? 'App notifications'
+                    : thread.members
+                      ? visibilityLabel(thread)
+                      : '@' + thread.peer}
+                </small>
               </div>
               {thread.unread > 0 && <span className="preview-unread">{thread.unread} unread</span>}
             </div>
@@ -406,16 +420,33 @@ function Modal({
   children: ReactNode
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  function dismiss() {
+    if (
+      dialog.current?.querySelector('[data-dirty="true"]') &&
+      !confirm('Discard unsaved notification changes?')
+    )
+      return
+    close()
+  }
   useEffect(() => {
     dialog.current?.showModal()
   }, [])
   return (
     <dialog
       className={
-        title === 'Conversation details' ? 'drawer' : title === 'Account' ? 'account-menu' : ''
+        title === 'Conversation details'
+          ? 'drawer'
+          : title === 'Account'
+            ? 'account-menu'
+            : title === 'Notification studio'
+              ? 'nt-studio'
+              : ''
       }
       ref={dialog}
-      onCancel={close}
+      onCancel={(event) => {
+        event.preventDefault()
+        dismiss()
+      }}
       aria-label={title}
       onClick={(event) => {
         if (event.target !== event.currentTarget || !event.currentTarget.className) return
@@ -426,12 +457,12 @@ function Modal({
           event.clientY < box.top ||
           event.clientY > box.bottom
         )
-          close()
+          dismiss()
       }}
     >
       <header>
         <strong>{title}</strong>
-        <button onClick={close} aria-label="Close">
+        <button onClick={dismiss} aria-label="Close">
           <X />
         </button>
       </header>
@@ -1478,6 +1509,7 @@ type Panel =
   | 'Settings'
   | 'Support'
   | 'Review queue'
+  | 'Notification studio'
   | 'Request ownership'
 type State = ReturnType<typeof useInbox>
 
@@ -1485,6 +1517,7 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
   const { online, live, refresh } = session
   const { self, threads, invites } = inbox
   const me = self.handle
+  const canManageNotifications = self.reviewer || !!self.notificationApps?.length
   const [joinKey, setJoinKey] = useState(() => groupKey(location.href))
   useEffect(() => {
     const readLink = () => setJoinKey(groupKey(location.href))
@@ -1505,7 +1538,8 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
   const [expanded, setExpanded] = useState(false)
   const [focus, setFocus] = useState(false)
   const [settingsPage, setSettingsPage] = useState('Profile')
-  const calls = useCalls(threads, open)
+  const chatThreads = threads.filter((t) => t.kind !== 'notification')
+  const calls = useCalls(chatThreads, open)
   function showDock(show: boolean) {
     setExpanded(show)
     if (show) setFocus(false)
@@ -1528,7 +1562,7 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
   }, [expanded, panel])
   const [arrival, setArrival] = useState<{ peer: string; id: number }>()
   const previousThreads = useRef(threads)
-  const contacts = threads.filter((t) => !t.members && t.state === 'connected')
+  const contacts = chatThreads.filter((t) => !t.members && t.state === 'connected')
   const scheduleContacts = contacts.map(({ peer, title, avatar, status }) => ({
     handle: peer,
     display_name: title,
@@ -1541,9 +1575,12 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
   const requests = threads.filter((t) => ['sent', 'received'].includes(t.state))
   const chats = threads
     .filter((t) => t.messages.length || t.members || t.state === 'connected')
-    // Post IDs follow the same global order as inbox history, even for equal timestamps.
+    // Notifications and chat messages have independent IDs.
     .sort(
-      (a, b) => (tail(b)?.id ?? 0) - (tail(a)?.id ?? 0) || (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0),
+      (a, b) =>
+        (tail(b)?.time ?? 0) - (tail(a)?.time ?? 0) ||
+        (tail(b)?.id ?? 0) - (tail(a)?.id ?? 0) ||
+        (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0),
     )
   const visible = chats.filter(
     (t) =>
@@ -1557,8 +1594,8 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
   const regular = visible.filter((t) => !t.pinnedAt)
   const pinnedList = useRef<HTMLDivElement>(null)
   const regularList = useRef<HTMLDivElement>(null)
-  const newestPin = pinned.length ? tail(pinned[0])?.id : undefined
-  const newestRegular = regular.length ? tail(regular[0])?.id : undefined
+  const newestPin = pinned.length ? pinned[0].peer + ':' + tail(pinned[0])?.id : undefined
+  const newestRegular = regular.length ? regular[0].peer + ':' + tail(regular[0])?.id : undefined
   useLayoutEffect(() => {
     if (pinnedList.current) pinnedList.current.scrollTop = 0
   }, [newestPin, filter, query])
@@ -1582,6 +1619,7 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
     if (before === threads || panel || document.hidden || query) return
     const latest = new Map(before.map((t) => [t.peer, tail(t)?.id ?? 0]))
     let incoming: typeof arrival
+    let latestTime = 0
     for (const t of threads) {
       const m = previewMessage(t)
       if (
@@ -1591,8 +1629,9 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
         m &&
         m.author !== me &&
         m.id > (latest.get(t.peer) ?? 0) &&
-        m.id > (incoming?.id ?? 0)
+        (m.time > latestTime || (m.time === latestTime && m.id > (incoming?.id ?? 0)))
       ) {
+        latestTime = m.time
         incoming = { peer: t.peer, id: m.id }
       }
     }
@@ -1892,12 +1931,20 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
           <CreateMenu choose={modal} />
         </div>
       </aside>
-      {current ? (
+      {current?.kind === 'notification' ? (
+        <NotificationConversation
+          key={current.peer}
+          thread={current}
+          refresh={refresh}
+          callPanel={calls.panel}
+          active={!panel && !joinKey && !(expanded && matchMedia('(max-width: 760px)').matches)}
+        />
+      ) : current ? (
         <Conversation
           key={current.peer + ':' + current.period_id}
           thread={current}
           calendarOpen={panel === 'Calendar' || panel === 'Meetings'}
-          threads={inbox.threads}
+          threads={chatThreads}
           calls={calls}
           me={me}
           portraits={portraits}
@@ -2066,6 +2113,12 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
                 <LifeBuoy />
                 Support &amp; my cases
               </button>
+              {canManageNotifications && (
+                <button onClick={() => modal('Notification studio')}>
+                  <Bell />
+                  Notification studio
+                </button>
+              )}
               {self.reviewer && (
                 <button onClick={() => modal('Review queue')}>
                   <ShieldCheck />
@@ -2083,7 +2136,23 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
             <Settings user={self} refresh={refresh} initialPage={settingsPage} />
           )}
           {panel === 'Review queue' && <Review />}
-          {panel === 'Support' && <Help user={self} info={info} target={current?.peer ?? ''} />}
+          {panel === 'Notification studio' &&
+            (canManageNotifications ? (
+              <NotificationStudio
+                me={me}
+                reviewer={self.reviewer}
+                assignments={self.notificationApps ?? []}
+              />
+            ) : (
+              <p role="alert">You no longer have access to Notification studio.</p>
+            ))}
+          {panel === 'Support' && (
+            <Help
+              user={self}
+              info={info}
+              target={current?.kind === 'notification' ? '' : (current?.peer ?? '')}
+            />
+          )}
           {panel === 'Request ownership' && (
             <Help user={self} info={info} start="Succession" target={current?.peer} />
           )}

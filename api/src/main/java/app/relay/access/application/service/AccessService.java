@@ -13,6 +13,8 @@ public interface AccessService {
 
   void lockPeople(String... people);
 
+  boolean isReviewer(String handle);
+
   String admin();
 
   void revoke(String handle);

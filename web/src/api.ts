@@ -5,6 +5,7 @@ export type Self = Profile & {
   email: string
   bio: string
   reviewer: boolean
+  notificationApps?: string[]
   suspended_until: number
   reason: string
   sanction: string
@@ -31,6 +32,7 @@ export type Reaction = {
   users: { handle: string; name: string }[]
 }
 export type Message = {
+  notification?: import('./notifications').Notification
   id: number
   mentions?: { start: number; end: number; you: boolean }[]
   name: string
@@ -51,6 +53,7 @@ export type Message = {
 }
 export type Attachment = { id: string; name: string; type: string; size: number }
 export type Thread = {
+  kind?: 'notification'
   peer: string
   title: string
   description: string

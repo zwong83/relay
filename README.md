@@ -40,11 +40,11 @@ The API encrypts message bodies, notification layouts and delivery snapshots, at
 
 ### App notifications
 
-As a reviewer, open **Account settings → Notification studio**. Create an application and enter approved Relay usernames. Keep **Standard card** selected, set the channel picture, name and description in **Profile**, then select **Save channel**. **API JSON** shows the card and a sample request with the generated channel ID. Issue a server token in **Access**.
+As a reviewer, open **Account settings → Notification studio**. Create an application by name. Keep **Standard card** selected, set the channel picture, name and description in **Profile**, then select **Save channel**. **API JSON** shows the card and a sample request with the generated channel ID. Issue a server token in **Access**.
 
-To share an application, select **Maintainers**, enter an existing Relay username and choose **Add maintainer**. Maintainers can create and edit the application's channels and templates. Reviewers and maintainers can use **Recipients** to add or remove users. Each edit changes only the specified usernames, so teammates can update different recipients at the same time. Add up to 100 usernames per request with no fixed total limit. Search by username or display name and browse 50 recipients per page. Reviewers manage the team and API tokens.
+To share an application, select **Maintainers**, enter an existing Relay username and choose **Add maintainer**. Maintainers can create and edit the application's channels and templates. Reviewers manage the team and API tokens.
 
-A channel appears with the first message delivered to a recipient. Recipients can read, pin or mute it. Muting hides previews and keeps unread counts. Send `channelId`, `recipientId`, `eventId` and `title` to `POST /api/v1/notifications`. The [publishing guide](notifications.md) covers optional card details, authentication and compatibility with existing templates.
+A channel appears with the first message delivered to a recipient. Recipients can read, pin or mute it. Muting hides previews and keeps unread counts. Send `channelId`, `recipientId`, `eventId` and `title` to `POST /api/v1/notifications`. Use `recipientId` for a single active Relay username or replace it with `recipientIds` for a batch of up to 100. Relay logs skipped entries and returns receipts for the valid users. The [publishing guide](notifications.md) covers optional card details, authentication and compatibility with existing templates.
 
 ### Java API layout
 

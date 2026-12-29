@@ -9,6 +9,7 @@ import app.relay.notifications.application.service.NotificationService;
 import app.relay.notifications.domain.Layout;
 import app.relay.notifications.domain.StandardCard;
 import app.relay.notifications.domain.repository.NotificationRepository;
+import app.relay.shared.domain.ConflictException;
 import app.relay.shared.domain.Keys;
 import app.relay.updates.api.LiveUpdates;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -25,7 +26,6 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 @Transactional(timeout = 12)
 public class NotificationServiceImpl implements NotificationService, NotificationInbox {
-  private static final int RECIPIENT_PAGE_SIZE = 50;
   private final AccessService access;
   private final NotificationRepository repository;
   private final TextEncryptor content;
@@ -85,7 +85,6 @@ public class NotificationServiceImpl implements NotificationService, Notificatio
     check(reviewer || !apps.isEmpty(), "Notification studio access required.");
     for (var app : apps) {
       String id = (String) app.get("id");
-      app.put("sampleRecipient", repository.firstRecipient(id));
       if (!reviewer) app.remove("enabled");
       app.put("maintainers", repository.maintainers(id));
       app.put("channels", repository.channels(id));
@@ -104,88 +103,13 @@ public class NotificationServiceImpl implements NotificationService, Notificatio
   }
 
   @Override
-  public Object recipients(String appId, String query, int page) {
-    requireEditor(access.me(), appId);
-    check(page >= 1 && query.length() <= 100, "Invalid recipient search.");
-    String term = query.strip();
-    if (term.startsWith("@")) term = term.substring(1);
-    int total = repository.recipientCount(appId, term);
-    // A removal may have emptied the last page since the client loaded it.
-    int current = Math.min(page, Math.max(1, Math.ceilDiv(total, RECIPIENT_PAGE_SIZE)));
-    int offset = (current - 1) * RECIPIENT_PAGE_SIZE;
-    return Map.of(
-        "total",
-        total,
-        "page",
-        current,
-        "pageSize",
-        RECIPIENT_PAGE_SIZE,
-        "recipients",
-        repository.recipients(appId, term, RECIPIENT_PAGE_SIZE, offset));
-  }
-
-  private String recipientHandle(JsonNode value) {
-    check(
-        value.isTextual() && value.asText().matches("[a-zA-Z0-9_.]{3,30}"),
-        "Enter a valid Relay username.");
-    return value.asText();
-  }
-
-  private Set<String> recipientHandles(JsonNode handles) {
-    check(handles.isArray() && handles.size() <= 100, "Add up to 100 recipients per request.");
-    var result = new LinkedHashSet<String>();
-    for (var item : handles) result.add(recipientHandle(item));
-    return result;
-  }
-
-  // Only check the requested names under the same lock used by publishing.
-  private int addRecipients(String app, Set<String> requested) {
-    if (requested.isEmpty()) return 0;
-    var existing = repository.existingRecipients(app, List.copyOf(requested));
-    var additions = requested.stream().filter(handle -> !existing.contains(handle)).toList();
-    additions.forEach(access::active);
-    additions.forEach(handle -> repository.grantRecipient(app, handle));
-    return additions.size();
-  }
-
-  private Object editRecipients(String action, JsonNode input) {
-    String actor = access.me();
-    String id = managedApp(input);
-    requireEditor(actor, id);
-    int changed;
-    if (action.equals("remove-recipient")) {
-      changed = repository.removeRecipient(id, recipientHandle(input.path("handle")));
-    } else {
-      var handles =
-          action.equals("add-recipient")
-              ? Set.of(recipientHandle(input.path("handle")))
-              : recipientHandles(input.path("recipients"));
-      check(!handles.isEmpty(), "Choose at least one recipient.");
-      changed = addRecipients(id, handles);
-    }
-    if (changed > 0) access.log(actor, "notification-" + action, id, false);
-    return Map.of(
-        "id",
-        id,
-        "changed",
-        changed,
-        "sampleRecipient",
-        Objects.toString(repository.firstRecipient(id), ""));
-  }
-
-  @Override
   public Object configure(JsonNode input) {
     String action = string(input, "action", 20, true);
-    if (Set.of("add-recipient", "add-recipients", "remove-recipient").contains(action))
-      return editRecipients(action, input);
     String actor = access.admin();
     String id = action.equals("create") ? UUID.randomUUID().toString() : managedApp(input);
     String token = "";
     switch (action) {
-      case "create" -> {
-        repository.createApp(id, string(input, "name", 64, true));
-        addRecipients(id, recipientHandles(input.path("recipients")));
-      }
+      case "create" -> repository.createApp(id, string(input, "name", 64, true));
       case "add-maintainer", "remove-maintainer" -> {
         String handle = string(input, "handle", 30, true);
         if (action.equals("add-maintainer")) {
@@ -317,33 +241,112 @@ public class NotificationServiceImpl implements NotificationService, Notificatio
     return resolve(authenticate(bearer), input);
   }
 
+  private record RecipientPlan(List<String> accepted, List<Map<String, Object>> skipped) {}
+
+  private RecipientPlan selectRecipients(
+      String app, String event, JsonNode targets, List<Map<String, Object>> rows) {
+    boolean retry = !rows.isEmpty();
+    // A retry must never deliver to someone skipped on the first attempt.
+    Set<String> delivered = new HashSet<>();
+    for (var row : rows) delivered.add((String) row.get("recipient"));
+    Set<String> seen = new HashSet<>();
+    List<String> accepted = new ArrayList<>();
+    List<Map<String, Object>> skipped = new ArrayList<>();
+    for (int i = 0; i < targets.size(); i++) {
+      String handle = targets.get(i).textValue();
+      String reason;
+      if (handle == null || !handle.matches("[a-zA-Z0-9_.]{3,30}")) reason = "invalid";
+      else if (!seen.add(handle)) reason = "duplicate";
+      else if (retry ? !delivered.contains(handle) : !access.isActive(handle))
+        reason = "unavailable";
+      else {
+        accepted.add(handle);
+        continue;
+      }
+      skipped.add(Map.of("index", i, "reason", reason));
+      if (!retry) {
+        var audit =
+            json.createObjectNode().put("eventId", event).put("index", i).put("reason", reason);
+        if (!reason.equals("invalid")) audit.put("recipientId", handle);
+        access.log(app, "notification-recipient-skipped", audit.toString(), false);
+      }
+    }
+    return new RecipientPlan(accepted, skipped);
+  }
+
+  // Preserve the single-recipient 409 response while committing its skip audit entry.
+  private static final class InvalidRecipient extends ConflictException {
+    InvalidRecipient() {
+      super("Recipient unavailable.");
+    }
+  }
+
   @Override
+  @Transactional(timeout = 12, noRollbackFor = InvalidRecipient.class)
   public Object publish(String bearer, JsonNode input) {
-    // Locking the app serializes retries with token rotation and audience changes.
+    // The application lock serializes identical retries and token rotation.
     String app = authenticate(bearer);
-    String recipient = string(input, "recipientId", 30, true);
     String event = string(input, "eventId", 128, true);
     check(event.length() <= 128, "Event ID too long.");
-    String fingerprint = Keys.hash(input.toString());
-    var prior = repository.prior(app, event);
-    if (prior != null) {
-      check(prior.get("fingerprint").equals(fingerprint), "Event ID already used.");
-      return Map.of("id", prior.get("id"), "sent", prior.get("sent"));
-    }
+    boolean batch = input.has("recipientIds");
+    check(!batch || !input.has("recipientId"), "Use recipientId or recipientIds, not both.");
+    JsonNode targets =
+        batch ? input.get("recipientIds") : json.createArrayNode().add(input.get("recipientId"));
     check(
-        !repository.existingRecipients(app, List.of(recipient)).isEmpty(),
-        "Recipient unavailable.");
-    access.active(recipient);
-    var snapshot = resolve(app, input);
-    String channel = input.get("channelId").asText();
-    long sent = clock.millis();
-    repository.ensureThread(channel, recipient);
-    repository.publish(
-        app, channel, recipient, event, fingerprint, sent, content.encrypt(snapshot.toString()));
-    var id = repository.prior(app, event).get("id");
-    access.log(app, "notification-published", id.toString(), false);
-    live.notifyUsers(recipient);
-    return Map.of("id", id, "sent", sent);
+        targets.isArray() && targets.size() >= 1 && targets.size() <= 100,
+        "Provide 1 to 100 recipient IDs.");
+
+    String fingerprint = Keys.hash(input.toString());
+    var rows = repository.prior(app, event);
+    boolean retry = !rows.isEmpty();
+    if (retry)
+      check(rows.getFirst().get("fingerprint").equals(fingerprint), "Event ID already used.");
+
+    var plan = selectRecipients(app, event, targets, rows);
+    if (!batch && plan.accepted().isEmpty()) throw new InvalidRecipient();
+    if (!retry) {
+      var snapshot = resolve(app, input);
+      if (plan.accepted().isEmpty())
+        return Map.of("delivered", List.of(), "skipped", plan.skipped());
+      String channel = input.get("channelId").asText();
+      long sent = clock.millis();
+      String encrypted = content.encrypt(snapshot.toString());
+      for (String recipient : plan.accepted()) {
+        repository.ensureThread(channel, recipient);
+        // A private delivery key preserves the existing unique constraint on (app, event_id).
+        repository.publish(
+            app,
+            channel,
+            recipient,
+            batch ? UUID.randomUUID().toString() : event,
+            batch ? event : null,
+            fingerprint,
+            sent,
+            encrypted);
+      }
+      rows = repository.prior(app, event);
+      for (var row : rows)
+        access.log(app, "notification-published", row.get("id").toString(), false);
+      live.notifyUsers(plan.accepted().toArray(String[]::new));
+    }
+
+    if (!batch) {
+      var receipt = rows.getFirst();
+      return Map.of("id", receipt.get("id"), "sent", receipt.get("sent"));
+    }
+    var receipts =
+        rows.stream()
+            .map(
+                row ->
+                    Map.of(
+                        "recipientId",
+                        row.get("recipient"),
+                        "id",
+                        row.get("id"),
+                        "sent",
+                        row.get("sent")))
+            .toList();
+    return Map.of("delivered", receipts, "skipped", plan.skipped());
   }
 
   @Override

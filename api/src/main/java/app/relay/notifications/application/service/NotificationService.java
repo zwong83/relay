@@ -5,8 +5,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 public interface NotificationService {
   Object studio();
 
-  Object recipients(String appId, String query, int page);
-
   Object configure(JsonNode input);
 
   Object save(JsonNode input);

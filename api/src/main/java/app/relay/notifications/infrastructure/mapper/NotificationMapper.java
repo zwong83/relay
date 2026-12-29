@@ -40,28 +40,6 @@ public interface NotificationMapper extends NotificationRepository {
   void token(@Param("id") String id, @Param("hash") String hash);
 
   @Override
-  String firstRecipient(@Param("app") String app);
-
-  @Override
-  List<String> existingRecipients(@Param("app") String app, @Param("handles") List<String> handles);
-
-  @Override
-  int recipientCount(@Param("app") String app, @Param("query") String query);
-
-  @Override
-  List<Map<String, Object>> recipients(
-      @Param("app") String app,
-      @Param("query") String query,
-      @Param("limit") int limit,
-      @Param("offset") int offset);
-
-  @Override
-  int removeRecipient(@Param("app") String app, @Param("recipient") String recipient);
-
-  @Override
-  void grantRecipient(@Param("app") String app, @Param("recipient") String recipient);
-
-  @Override
   List<Map<String, Object>> channels(@Param("app") String app);
 
   @Override
@@ -103,7 +81,7 @@ public interface NotificationMapper extends NotificationRepository {
       @Param("id") String id, @Param("name") String name, @Param("layout") String layout);
 
   @Override
-  Map<String, Object> prior(@Param("app") String app, @Param("event") String event);
+  List<Map<String, Object>> prior(@Param("app") String app, @Param("event") String event);
 
   @Override
   Map<String, Object> receipt(@Param("app") String app, @Param("id") long id);
@@ -117,6 +95,7 @@ public interface NotificationMapper extends NotificationRepository {
       @Param("channel") String channel,
       @Param("recipient") String recipient,
       @Param("event") String event,
+      @Param("batchEvent") String batchEvent,
       @Param("fingerprint") String fingerprint,
       @Param("sent") long sent,
       @Param("snapshot") String snapshot);

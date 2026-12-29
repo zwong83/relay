@@ -149,11 +149,6 @@ create table if not exists notification_maintainers (
   primary key(app,handle)
 );
 create index if not exists notification_by_maintainer on notification_maintainers(handle);
-create table if not exists notification_audience (
-  app varchar(36) references notification_apps on delete cascade,
-  recipient varchar(30) references accounts on delete cascade,
-  primary key(app,recipient)
-);
 create table if not exists notification_channels (
   id varchar(38) primary key, app varchar(36) not null references notification_apps,
   name text not null, description text not null, avatar text not null
@@ -177,3 +172,6 @@ create table if not exists notifications (
   unique(app,event_id), foreign key(channel,recipient) references notification_threads on delete cascade
 );
 create index if not exists notification_history on notifications(channel,recipient,id);
+-- A batch shares one public event ID. Keep the existing per-delivery key for older databases.
+alter table notifications add column if not exists batch_event_id varchar(128);
+create unique index if not exists notification_batch_recipient on notifications(app,batch_event_id,recipient);

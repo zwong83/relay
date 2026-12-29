@@ -48,44 +48,6 @@
     update notification_apps set token_hash=#{hash} where id=#{id}
   </update>
 
-  <select id="firstRecipient" resultType="string">
-    select recipient from notification_audience where app=#{app} order by recipient limit 1
-  </select>
-
-  <select id="existingRecipients" resultType="string">
-    select recipient from notification_audience where app=#{app} and recipient in
-    <foreach collection="handles" item="handle" open="(" separator="," close=")">#{handle}</foreach>
-  </select>
-
-  <sql id="recipientFilter">
-    where r.app=#{app}
-    <if test="query != ''">
-      and (position(lower(#{query}) in lower(r.recipient)) &gt; 0
-        or position(lower(#{query}) in lower(a.display_name)) &gt; 0)
-    </if>
-  </sql>
-
-  <select id="recipientCount" resultType="int">
-    select count(*) from notification_audience r
-    <if test="query != ''">join accounts a on a.handle=r.recipient</if>
-    <include refid="recipientFilter"/>
-  </select>
-
-  <select id="recipients" resultType="map">
-    select r.recipient as handle,a.display_name
-    from notification_audience r join accounts a on a.handle=r.recipient
-    <include refid="recipientFilter"/>
-    order by r.recipient limit #{limit} offset #{offset}
-  </select>
-
-  <delete id="removeRecipient">
-    delete from notification_audience where app=#{app} and recipient=#{recipient}
-  </delete>
-
-  <insert id="grantRecipient">
-    insert into notification_audience(app,recipient) values(#{app},#{recipient})
-  </insert>
-
   <select id="channels" resultType="map">
     select id,name,description,avatar,revision from notification_channels where app=#{app} order by name,id
   </select>
@@ -124,11 +86,14 @@
   </update>
 
   <select id="prior" resultType="map">
-    select id,fingerprint,sent from notifications where app=#{app} and event_id=#{event}
+    select id,fingerprint,sent,recipient from notifications
+    where app=#{app} and ((batch_event_id is null and event_id=#{event}) or batch_event_id=#{event})
+    order by id
   </select>
 
   <select id="receipt" resultType="map">
-    select id,channel,recipient,sent,event_id from notifications where app=#{app} and id=#{id}
+    select id,channel,recipient,sent,coalesce(batch_event_id,event_id) as event_id
+    from notifications where app=#{app} and id=#{id}
   </select>
 
   <insert id="ensureThread">
@@ -137,8 +102,8 @@
   </insert>
 
   <insert id="publish">
-    insert into notifications(app,channel,recipient,event_id,fingerprint,sent,snapshot)
-    values(#{app},#{channel},#{recipient},#{event},#{fingerprint},#{sent},#{snapshot})
+    insert into notifications(app,channel,recipient,event_id,batch_event_id,fingerprint,sent,snapshot)
+    values(#{app},#{channel},#{recipient},#{event},#{batchEvent},#{fingerprint},#{sent},#{snapshot})
   </insert>
 
   <select id="threads" resultType="map">

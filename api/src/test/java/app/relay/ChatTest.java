@@ -138,7 +138,7 @@ class ChatTest {
   @Test
   void notificationsAreIsolatedImmutableAndReadOnly() throws Exception {
     String studio = "notification-studio/application";
-    var create = Map.of("action", "create", "name", "Deploy", "recipients", List.of(A));
+    var create = Map.of("action", "create", "name", "Deploy");
     api(A, studio, create, 409);
     String app = postAs(C, studio, create).get("id").asText();
     String token = postAs(C, studio, Map.of("action", "issue", "appId", app)).get("token").asText();
@@ -162,9 +162,7 @@ class ChatTest {
     var send =
         new HashMap<String, Object>(
             Map.of(
-                "eventId", "deploy-1", "channelId", channel, "recipientId", B, "templateId", id));
-    publisher(token, "notifications", send, 409);
-    send.put("recipientId", A);
+                "eventId", "deploy-1", "channelId", channel, "recipientId", A, "templateId", id));
     publisher(token, "notifications", send, 409);
     send.put("data", Map.of("name", "V1", "percent", 90));
     JsonNode receipt;
@@ -231,10 +229,7 @@ class ChatTest {
   @Test
   void applicationLayoutsAndDeliveryWindows() throws Exception {
     String studio = "notification-studio/application";
-    String app =
-        postAs(C, studio, Map.of("action", "create", "name", "CI", "recipients", List.of(A, B)))
-            .path("id")
-            .asText();
+    String app = postAs(C, studio, Map.of("action", "create", "name", "CI")).path("id").asText();
     String token =
         postAs(C, studio, Map.of("action", "issue", "appId", app)).path("token").asText();
     String channel = publisher(token, "channels", Map.of("name", "CI"), 200).path("id").asText();
@@ -338,11 +333,8 @@ class ChatTest {
     var older = api(A, "threads/" + channel + "?before=" + before, null, 200);
     assertEquals(1, older.size());
     assertEquals("Job 0", older.at("/0/body").asText());
-    postAs(C, studio, Map.of("appId", app, "action", "remove-recipient", "handle", A));
     var delivery = new HashMap<String, Object>(preview);
     delivery.put("eventId", "job52");
-    delivery.put("recipientId", A);
-    publisher(token, "notifications", delivery, 409);
     delivery.put("recipientId", B);
     publisher(token, "notifications", delivery, 200);
     api(B, "threads/" + channel + "/read/" + before, Map.of(), 409);
@@ -353,9 +345,7 @@ class ChatTest {
   void standardCardsNeedOnlyAChannelAndTitleAndKeepLiteralContent() throws Exception {
     String studio = "notification-studio/application";
     String app =
-        postAs(C, studio, Map.of("action", "create", "name", "DevFlow", "recipients", List.of(A)))
-            .path("id")
-            .asText();
+        postAs(C, studio, Map.of("action", "create", "name", "DevFlow")).path("id").asText();
     var profile =
         postAs(
             C,
@@ -425,11 +415,11 @@ class ChatTest {
   }
 
   @Test
-  void maintainersShareEditsAndManageRecipientsWithoutReviewerPrivileges() throws Exception {
+  void maintainersShareEditsWithoutReviewerPrivileges() throws Exception {
     String studio = "notification-studio",
         configure = studio + "/application",
         save = studio + "/save";
-    var create = Map.of("action", "create", "name", "Team alerts", "recipients", List.of(B));
+    var create = Map.of("action", "create", "name", "Team alerts");
     String app = postAs(C, configure, create).path("id").asText();
     String other = postAs(C, configure, create).path("id").asText();
     var grant = Map.of("appId", app, "action", "add-maintainer", "handle", A);
@@ -448,42 +438,10 @@ class ChatTest {
     assertEquals(app, shared.at("/0/id").asText());
     assertEquals(2, shared.at("/0/maintainers").size());
     assertFalse(shared.get(0).has("recipients"));
-    assertEquals(B, shared.at("/0/sampleRecipient").asText());
-    String list = studio + "/recipients?appId=";
-    api(A, list + other, null, 409);
-    assertEquals(B, api(A, list + app, null, 200).at("/recipients/0/handle").asText());
     assertFalse(shared.get(0).has("enabled"));
     for (String action :
         List.of("issue", "revoke", "add-maintainer", "remove-maintainer", "create"))
-      api(
-          A,
-          configure,
-          Map.of(
-              "action",
-              action,
-              "appId",
-              app,
-              "handle",
-              B,
-              "recipients",
-              List.of(A),
-              "name",
-              "Test"),
-          409);
-
-    var add = Map.of("action", "add-recipient", "appId", app, "handle", A);
-    api(A, configure, Map.of("action", "add-recipient", "appId", other, "handle", A), 409);
-    api(A, configure, Map.of("action", "remove-recipient", "appId", other, "handle", B), 409);
-    api(
-        A,
-        configure,
-        Map.of("action", "add-recipients", "appId", app, "recipients", List.of(A, "missing")),
-        409);
-    assertFalse(exists("notification_audience where app=? and recipient=?", app, A));
-    postAs(A, configure, add);
-    assertTrue(exists("notification_audience where app=? and recipient=?", other, B));
-    assertTrue(exists("notification_audience where app=? and recipient=?", app, A));
-    assertFalse(exists("notification_audience where app=? and recipient=?", other, A));
+      api(A, configure, Map.of("action", action, "appId", app, "handle", B, "name", "Test"), 409);
 
     var draft = new HashMap<String, Object>();
     draft.put("profile", Map.of("name", "Shared channel"));
@@ -514,122 +472,165 @@ class ChatTest {
         Map.of(
             "channelId", channel, "eventId", "before", "recipientId", A, "title", "Before removal"),
         200);
-    postAs(A, configure, Map.of("appId", app, "action", "remove-recipient", "handle", A));
+    postAs(C, configure, Map.of("appId", app, "action", "remove-maintainer", "handle", A));
     publisher(
         token,
         "notifications",
         Map.of(
             "channelId", channel, "eventId", "after", "recipientId", A, "title", "After removal"),
-        409);
-    assertEquals(
-        "Before removal", api(A, "inbox", null, 200).at("/threads/0/messages/0/body").asText());
-    postAs(C, configure, Map.of("appId", app, "action", "remove-maintainer", "handle", A));
-    api(A, configure, add, 409);
+        200);
+    var messages = api(A, "inbox", null, 200).at("/threads/0/messages");
+    assertEquals("Before removal", messages.at("/0/body").asText());
+    assertEquals("After removal", messages.at("/1/body").asText());
     api(A, save, draft, 409);
     api(A, studio, null, 409);
     assertTrue(api(A, "inbox", null, 200).at("/self/notificationApps").isEmpty());
     assertEquals(B, api(B, studio, null, 200).at("/0/maintainers/0/handle").asText());
-    assertTrue(exists("notification_audience where app=? and recipient=?", app, B));
-    assertFalse(exists("notification_audience where app=? and recipient=?", app, A));
-  }
-
-  private int concurrentRecipientChanges(Object first, Object second) throws Exception {
-    var start = new CyclicBarrier(2);
-    try (var pool = Executors.newFixedThreadPool(2)) {
-      var a =
-          pool.submit(
-              () -> {
-                start.await(5, TimeUnit.SECONDS);
-                return postAs(A, "notification-studio/application", first).get("changed").asInt();
-              });
-      var b =
-          pool.submit(
-              () -> {
-                start.await(5, TimeUnit.SECONDS);
-                return postAs(B, "notification-studio/application", second).get("changed").asInt();
-              });
-      return a.get(10, TimeUnit.SECONDS) + b.get(10, TimeUnit.SECONDS);
-    }
   }
 
   @Test
-  void concurrentMaintainersChangeOnlyNamedRecipients() throws Exception {
+  void publishingTargetsOneActiveUserWithoutGrantingStudioAccess() throws Exception {
     String path = "notification-studio/application";
-    String app =
-        postAs(C, path, Map.of("action", "create", "name", "Team", "recipients", List.of()))
-            .get("id")
-            .asText();
-    for (var handle : List.of(A, B))
-      postAs(C, path, Map.of("action", "add-maintainer", "appId", app, "handle", handle));
-    var addA = Map.of("action", "add-recipient", "appId", app, "handle", A);
-    var addB = Map.of("action", "add-recipient", "appId", app, "handle", B);
-    var removeA = Map.of("action", "remove-recipient", "appId", app, "handle", A);
-    var removeB = Map.of("action", "remove-recipient", "appId", app, "handle", B);
-    String list = "select recipient from notification_audience where app=? order by recipient";
-    assertEquals(2, concurrentRecipientChanges(addA, addB));
-    assertEquals(List.of(A, B), strings(list, app));
-    assertEquals(1, concurrentRecipientChanges(removeA, removeA));
-    assertEquals(List.of(B), strings(list, app));
-    assertEquals(2, concurrentRecipientChanges(addA, removeB));
-    assertEquals(List.of(A), strings(list, app));
-    assertEquals(1, concurrentRecipientChanges(addB, addB));
-    var result =
-        postAs(
+    String app = postAs(C, path, Map.of("action", "create", "name", "Alerts")).path("id").asText();
+    String token = postAs(C, path, Map.of("action", "issue", "appId", app)).path("token").asText();
+    String channel =
+        publisher(token, "channels", Map.of("name", "Builds"), 200).path("id").asText();
+    var send =
+        Map.of(
+            "channelId",
+            channel,
+            "eventId",
+            "build-1",
+            "recipientId",
             A,
-            path,
-            Map.of("action", "add-recipients", "appId", app, "recipients", List.of(B, C, C)));
-    assertEquals(1, result.get("changed").asInt());
-    assertFalse(result.has("recipients"));
-    assertEquals(A, result.path("sampleRecipient").asText());
-    // Older clients cannot accidentally replace a newer list.
-    api(C, path, Map.of("action", "audience", "appId", app, "recipients", List.of()), 409);
-    assertEquals(List.of(A, B, C), strings(list, app));
+            "title",
+            "Build complete");
+    publisher(token, "notifications", send, 200);
+    assertEquals(
+        "Build complete", api(A, "inbox", null, 200).at("/threads/0/messages/0/body").asText());
+    assertTrue(api(B, "inbox", null, 200).path("threads").isEmpty());
+    api(A, "notification-studio", null, 409);
+    api(C, path, Map.of("appId", app, "action", "add-recipient", "handle", B), 409);
+    api(C, path, Map.of("appId", app, "action", "remove-recipient", "handle", A), 409);
   }
 
   @Test
-  void recipientPagesSearchAllMembersAndLimitOnlyTheBatch() throws Exception {
-    var names = IntStream.rangeClosed(1, 101).mapToObj(i -> "user_%03d".formatted(i)).toList();
-    for (String handle : names)
-      db.update(
-          "insert into accounts(handle,display_name,created) values(?,?,?)",
-          handle,
-          handle.equals("user_101") ? "North Team" : "Staff",
-          clock.millis());
+  void publishingRejectsMissingAndInactiveRecipients() throws Exception {
     String path = "notification-studio/application";
-    api(C, path, Map.of("action", "create", "name", "Large", "recipients", names), 409);
-    String app =
-        postAs(C, path, Map.of("action", "create", "name", "Large", "recipients", List.of()))
-            .get("id")
-            .asText();
-    String list = "notification-studio/recipients?appId=" + app;
-    api(A, list, null, 409);
-    api(C, list + "&page=0", null, 409);
-    api(C, path, Map.of("action", "add-recipients", "appId", app, "recipients", names), 409);
-    assertEquals(0, api(C, list, null, 200).path("total").asInt());
-    var batch =
-        postAs(
-            C,
-            path,
-            Map.of("action", "add-recipients", "appId", app, "recipients", names.subList(0, 100)));
-    assertEquals(100, batch.path("changed").asInt());
-    postAs(C, path, Map.of("action", "add-recipient", "appId", app, "handle", "user_101"));
-    var first = api(C, list, null, 200);
-    assertEquals(101, first.path("total").asInt());
-    assertEquals(50, first.path("pageSize").asInt());
-    assertEquals(50, first.path("recipients").size());
-    assertEquals("user_050", first.at("/recipients/49/handle").asText());
+    String app = postAs(C, path, Map.of("action", "create", "name", "Alerts")).path("id").asText();
+    String token = postAs(C, path, Map.of("action", "issue", "appId", app)).path("token").asText();
+    String channel =
+        publisher(token, "channels", Map.of("name", "Builds"), 200).path("id").asText();
+    var body =
+        new HashMap<>(Map.of("channelId", channel, "eventId", "build-2", "title", "Private"));
+    publisher(token, "notifications", body, 409);
+    db.update("update accounts set suspended_until=? where handle=?", clock.millis() + 60000, A);
+    db.update("update accounts set deleted=true where handle=?", B);
+    for (String handle : List.of("missing", A, B)) {
+      body.put("recipientId", handle);
+      publisher(token, "notifications", body, 409);
+    }
+    assertFalse(exists("notification_threads where channel=?", channel));
     assertEquals(
-        "user_051", api(C, list + "&page=2", null, 200).at("/recipients/0/handle").asText());
-    var last = api(C, list + "&page=3", null, 200);
-    assertEquals(1, last.path("recipients").size());
-    assertEquals("user_101", last.at("/recipients/0/handle").asText());
-    assertEquals(1, api(C, list + "&q=@USER_101", null, 200).path("total").asInt());
-    var match = api(C, list + "&q=oRtH", null, 200);
-    assertEquals("North Team", match.at("/recipients/0/display_name").asText());
-    assertEquals(50, api(C, list + "&q=staff&page=2", null, 200).path("recipients").size());
-    assertEquals(0, api(C, list + "&q=use__101", null, 200).path("total").asInt());
-    postAs(C, path, Map.of("action", "remove-recipient", "appId", app, "handle", "user_101"));
-    assertEquals(2, api(C, list + "&page=3", null, 200).path("page").asInt());
+        4,
+        strings(
+                "select subject from trail where actor=? and"
+                    + " activity='notification-recipient-skipped'",
+                app)
+            .size());
+  }
+
+  @Test
+  void batchSkipsBadRecipientsAndReplaysOnlyOriginalDeliveries() throws Exception {
+    String path = "notification-studio/application";
+    String app = postAs(C, path, Map.of("action", "create", "name", "Alerts")).path("id").asText();
+    String token = postAs(C, path, Map.of("action", "issue", "appId", app)).path("token").asText();
+    String channel =
+        publisher(token, "channels", Map.of("name", "Builds"), 200).path("id").asText();
+    db.update("update accounts set suspended_until=? where handle=?", clock.millis() + 60000, C);
+    var targets = Arrays.asList("missing", A, null, 42, "", "bad\nhandle", C, A, B);
+    var body =
+        new HashMap<String, Object>(
+            Map.of(
+                "channelId",
+                channel,
+                "eventId",
+                "release",
+                "title",
+                "Private build",
+                "recipientIds",
+                targets));
+    var result = publisher(token, "notifications", body, 200);
+    assertEquals(2, result.path("delivered").size());
+    assertEquals(A, result.at("/delivered/0/recipientId").asText());
+    assertEquals(B, result.at("/delivered/1/recipientId").asText());
+    assertEquals(7, result.path("skipped").size());
+    assertEquals(0, result.at("/skipped/0/index").asInt(-1));
+    assertEquals("unavailable", result.at("/skipped/0/reason").asText());
+    assertEquals("invalid", result.at("/skipped/1/reason").asText());
+    assertEquals("duplicate", result.at("/skipped/6/reason").asText());
+    for (var delivery : result.path("delivered")) {
+      var receipt = publisher(token, "notifications/" + delivery.path("id").asLong(), null, 200);
+      assertEquals("release", receipt.path("eventId").asText());
+      assertEquals(delivery.path("recipientId"), receipt.path("recipientId"));
+    }
+    db.update("update accounts set suspended_until=0 where handle=?", C);
+    assertEquals(result, publisher(token, "notifications", body, 200));
+    assertEquals(
+        List.of(A, B),
+        strings("select recipient from notifications where app=? order by recipient", app));
+    assertFalse(exists("notification_threads where channel=? and recipient=?", channel, C));
+    var logs =
+        strings(
+            "select subject from trail where actor=? and activity='notification-recipient-skipped'",
+            app);
+    assertEquals(7, logs.size());
+    assertTrue(logs.stream().anyMatch(s -> s.contains("missing")));
+    for (String entry : logs) {
+      assertEquals("release", json.readTree(entry).path("eventId").asText());
+      assertFalse(
+          entry.contains("Private build") || entry.contains("bad") || entry.contains(token));
+    }
+    body.put("recipientIds", List.of(C));
+    publisher(token, "notifications", body, 409);
+    body.remove("recipientIds");
+    body.put("recipientId", C);
+    publisher(token, "notifications", body, 409);
+  }
+
+  @Test
+  void batchValidatesRequestAndReportsWhenNobodyReceivesIt() throws Exception {
+    String path = "notification-studio/application";
+    String app = postAs(C, path, Map.of("action", "create", "name", "Alerts")).path("id").asText();
+    String token = postAs(C, path, Map.of("action", "issue", "appId", app)).path("token").asText();
+    String channel =
+        publisher(token, "channels", Map.of("name", "Builds"), 200).path("id").asText();
+    var body =
+        new HashMap<String, Object>(
+            Map.of("channelId", channel, "eventId", "release", "title", "Release"));
+    for (Object invalid : List.of("alf", List.of(), Collections.nCopies(101, A))) {
+      body.put("recipientIds", invalid);
+      publisher(token, "notifications", body, 409);
+    }
+    body.put("recipientIds", List.of(A, B));
+    body.put("recipientId", A);
+    publisher(token, "notifications", body, 409);
+    body.remove("recipientId");
+    body.put("title", "");
+    publisher(token, "notifications", body, 409);
+    body.put("title", "Release");
+    body.put("recipientIds", List.of("missing", "", "x".repeat(31)));
+    var result = publisher(token, "notifications", body, 200);
+    assertTrue(result.path("delivered").isEmpty());
+    assertEquals(3, result.path("skipped").size());
+    assertFalse(exists("notification_threads where channel=?", channel));
+    assertEquals(
+        3,
+        strings(
+                "select subject from trail where actor=? and"
+                    + " activity='notification-recipient-skipped'",
+                app)
+            .size());
   }
 
   void connect() throws Exception {

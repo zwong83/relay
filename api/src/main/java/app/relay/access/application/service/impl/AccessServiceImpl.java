@@ -90,8 +90,13 @@ public class AccessServiceImpl implements AccessService {
   }
 
   @Override
+  public boolean isActive(String handle) {
+    return repository.isActive(handle, clock.millis());
+  }
+
+  @Override
   public void active(String handle) {
-    check(repository.isActive(handle, clock.millis()), "This participant is unavailable.");
+    check(isActive(handle), "This participant is unavailable.");
   }
 
   @Override

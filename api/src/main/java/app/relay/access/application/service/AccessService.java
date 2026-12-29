@@ -19,6 +19,8 @@ public interface AccessService {
 
   void revoke(String handle);
 
+  boolean isActive(String handle);
+
   void active(String handle);
 
   boolean blocked(String a, String b);

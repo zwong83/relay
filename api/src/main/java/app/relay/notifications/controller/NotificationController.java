@@ -18,14 +18,6 @@ public class NotificationController {
     return notifications.studio();
   }
 
-  @GetMapping("/notification-studio/recipients")
-  public Object recipients(
-      @RequestParam String appId,
-      @RequestParam(defaultValue = "") String q,
-      @RequestParam(defaultValue = "1") int page) {
-    return notifications.recipients(appId, q, page);
-  }
-
   @PostMapping("/notification-studio/application")
   public Object configure(@RequestBody JsonNode input) {
     return notifications.configure(input);

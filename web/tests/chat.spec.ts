@@ -1049,6 +1049,7 @@ test('Notification studio publishes read-only cards through the application API'
   await page.getByTitle('Account settings').click()
   await page.getByText('Notification studio').click()
   const studio = page.getByRole('dialog')
+  await expect(studio.getByLabel('Recipient usernames')).toHaveCount(0)
   await studio.getByLabel('Application name').fill('Build bot')
   await studio.getByText('Create application', { exact: true }).click()
   await studio.getByRole('button', { name: 'Profile', exact: true }).click()
@@ -1061,6 +1062,7 @@ test('Notification studio publishes read-only cards through the application API'
   const channel = await (await saveChannel).json()
   expect(channel.templateId).toBeUndefined()
   await expect(studio.locator('pre')).toContainText(channel.channelId)
+  await expect(studio.locator('pre')).toContainText('"recipientId": "USERNAME"')
   await expect(studio.locator('pre')).not.toContainText('templateId')
   await expect(studio.locator('.nt-standard')).toContainText('New issue assigned')
   await page.screenshot({ path: info.outputPath('standard-example.png') })
@@ -1112,7 +1114,7 @@ test('Notification studio publishes read-only cards through the application API'
     headers: { Authorization: 'Bearer ' + token },
     data: {
       channelId: channel.channelId,
-      recipientId: 'owner',
+      recipientIds: ['missing.user', 'owner', 'owner'],
       eventId: 'issue-42',
       title: 'New issue assigned',
       description: 'Fix the email verification issue',
@@ -1126,6 +1128,14 @@ test('Notification studio publishes read-only cards through the application API'
     },
   })
   expect(standard.ok(), await standard.text()).toBeTruthy()
+  const batch = await standard.json()
+  expect(batch.delivered).toEqual([
+    { recipientId: 'owner', id: expect.any(Number), sent: expect.any(Number) },
+  ])
+  expect(batch.skipped).toEqual([
+    { index: 0, reason: 'unavailable' },
+    { index: 2, reason: 'duplicate' },
+  ])
   await expect(page.locator('.arrival')).toContainText('New issue assigned · DEV-1024')
   await page.getByTitle('Search chats').click()
   const thread = page.locator('aside .thread').filter({ hasText: 'Builds' })
@@ -1165,7 +1175,7 @@ test('Notification studio publishes read-only cards through the application API'
   await expect(page.getByTitle('Pin conversation')).toBeVisible()
 })
 
-test('Notification studio lets maintainers manage recipients without sharing tokens', async ({
+test('Notification studio lets maintainers edit channels without sharing tokens', async ({
   page,
   browser,
   baseURL,
@@ -1179,7 +1189,7 @@ test('Notification studio lets maintainers manage recipients without sharing tok
     await expect(robin.getByText('Notification studio')).toHaveCount(0)
     const created = await page.request.post('/api/notification-studio/application', {
       headers,
-      data: { action: 'create', name: 'Release team', recipients: ['owner'] },
+      data: { action: 'create', name: 'Release team' },
     })
     const { id } = await created.json()
     const saved = await page.request.post('/api/notification-studio/save', {
@@ -1195,52 +1205,16 @@ test('Notification studio lets maintainers manage recipients without sharing tok
     await admin.getByText('Add maintainer').click()
     await expect(admin.getByRole('button', { name: 'Remove @robin' })).toBeVisible()
     await page.screenshot({ path: info.outputPath('maintainers.png') })
-    await admin.getByRole('button', { name: 'Recipients', exact: true }).click()
-    await expect(admin.getByText('1 recipient', { exact: true })).toBeVisible()
+    await expect(admin.getByRole('button', { name: 'Recipients', exact: true })).toHaveCount(0)
     await robin.getByText('Notification studio').click()
     const editor = robin.getByRole('dialog', { name: 'Notification studio' })
     await expect(editor.getByLabel('Application').locator('option')).toHaveCount(1)
     await expect(editor.getByRole('button', { name: 'Access', exact: true })).toHaveCount(0)
-    await editor.getByRole('button', { name: 'Recipients', exact: true }).click()
-    await expect(editor.getByText('@owner', { exact: true })).toBeVisible()
+    await expect(editor.getByRole('button', { name: 'Recipients', exact: true })).toHaveCount(0)
+    await editor.getByRole('button', { name: 'Maintainers', exact: true }).click()
+    await expect(editor.getByText('@robin', { exact: true })).toBeVisible()
+    await expect(editor.getByRole('button', { name: 'Remove @robin' })).toHaveCount(0)
     await expect(editor.getByText('Issue token')).toHaveCount(0)
-    const search = editor.getByLabel('Search recipients')
-    await search.fill('robin')
-    await expect(editor.getByText('No matching recipients')).toBeVisible()
-    await search.fill('@OwN')
-    await expect(editor.getByText('@owner', { exact: true })).toBeVisible()
-    await search.clear()
-    await editor
-      .getByLabel('Recipient usernames')
-      .fill(Array.from({ length: 101 }, (_, i) => 'user' + i).join(','))
-    await expect(editor.getByText('Add up to 100 recipients per request.')).toBeVisible()
-    await expect(editor.getByRole('button', { name: 'Add recipients', exact: true })).toBeDisabled()
-    await editor.getByLabel('Recipient usernames').fill('@robin')
-    await editor.getByRole('button', { name: 'Add recipient', exact: true }).click()
-    await expect(editor.getByRole('button', { name: 'Remove @robin' })).toBeVisible()
-    await robin.screenshot({ path: info.outputPath('recipients.png') })
-    // The reviewer still sees the original list. Removing owner must preserve Robin's addition.
-    await expect(admin.getByText('@robin', { exact: true })).toHaveCount(0)
-    page.once('dialog', (d) => d.accept())
-    await admin.getByRole('button', { name: 'Remove @owner' }).click()
-    await expect(admin.getByText('@robin', { exact: true })).toBeVisible()
-    await expect(admin.getByText('@owner', { exact: true })).toHaveCount(0)
-    robin.once('dialog', (d) => d.accept())
-    await editor.getByRole('button', { name: 'Remove @robin' }).click()
-    await expect(editor.getByText('No recipients yet')).toBeVisible()
-    page.once('dialog', (d) => d.accept())
-    await admin.getByRole('button', { name: 'Remove @robin' }).click()
-    await expect(admin.getByText('@robin was already removed')).toBeVisible()
-    await admin.getByLabel('Recipient usernames').fill('@owner')
-    await admin.getByRole('button', { name: 'Add recipient', exact: true }).click()
-    await expect(admin.getByText('1 recipient added')).toBeVisible()
-    await editor.getByLabel('Recipient usernames').fill('@owner, @robin')
-    await editor.getByRole('button', { name: 'Add recipients', exact: true }).click()
-    await expect(editor.getByText('1 recipient added')).toBeVisible()
-    await expect(editor.getByText('2 recipients')).toBeVisible()
-    await editor.getByLabel('Recipient usernames').fill('@robin')
-    await editor.getByRole('button', { name: 'Add recipient', exact: true }).click()
-    await expect(editor.getByText('Already on the recipient list')).toBeVisible()
     await editor.getByRole('button', { name: 'Profile', exact: true }).click()
     await editor.getByLabel('Channel name').fill('Release updates')
     await editor.getByText('Save channel').click()

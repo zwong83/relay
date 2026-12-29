@@ -24,18 +24,6 @@ public interface NotificationRepository {
 
   void token(String id, String hash);
 
-  String firstRecipient(String app);
-
-  List<String> existingRecipients(String app, List<String> handles);
-
-  int recipientCount(String app, String query);
-
-  List<Map<String, Object>> recipients(String app, String query, int limit, int offset);
-
-  int removeRecipient(String app, String recipient);
-
-  void grantRecipient(String app, String recipient);
-
   List<Map<String, Object>> channels(String app);
 
   Map<String, Object> channel(String app, String id);
@@ -54,7 +42,7 @@ public interface NotificationRepository {
 
   void updateTemplate(String id, String name, String layout);
 
-  Map<String, Object> prior(String app, String event);
+  List<Map<String, Object>> prior(String app, String event);
 
   Map<String, Object> receipt(String app, long id);
 
@@ -65,6 +53,7 @@ public interface NotificationRepository {
       String channel,
       String recipient,
       String event,
+      String batchEvent,
       String fingerprint,
       long sent,
       String snapshot);

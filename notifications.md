@@ -1,6 +1,6 @@
 # Relay notifications
 
-Open **Account settings → Notification studio** with a reviewer account. Create an application, approve the recipient usernames, and issue a token under **Access**. Copy the token to the publishing server's secret store. Relay stores its hash and never returns the token again. Rotate it to replace it immediately or revoke it to stop API access.
+Open **Account settings → Notification studio** with a reviewer account. Create an application by name and issue a token under **Access**. Copy the token to the publishing server's secret store. Relay stores its hash and never returns the token again. Rotate it to replace it immediately or revoke it to stop API access.
 
 Choose **Standard card**, fill in the channel profile, and select **Save channel**. In **API JSON**, use **Copy JSON** for a sample request with your channel ID, or create the channel through `POST /api/v1/channels` and use the returned `id`. Each recipient gets a read-only conversation when the first message arrives. The channel profile is shared across deliveries.
 
@@ -10,29 +10,20 @@ In **Account settings → Notification studio**, select an application. A review
 
 | Role | Permissions |
 | --- | --- |
-| Reviewer | Manage all applications, maintainers, recipients and API tokens |
-| Maintainer | Manage recipients, view the team and edit channels and templates for assigned applications |
-| Recipient | Read notifications, mute and pin conversations |
+| Reviewer | Manage all applications, maintainers and API tokens |
+| Maintainer | View the team and edit channels and templates for assigned applications |
 
-Maintainer and recipient access are independent. Adding someone as a maintainer does not subscribe them to messages. Only reviewers can manage the team or issue tokens.
-
-### Manage recipients
-
-Reviewers and assigned maintainers can open **Recipients** in Notification studio. Enter one or more existing Relay usernames separated by commas, then select **Add recipient** or **Add recipients**. Select **Remove** beside a username to stop future deliveries to that person across the application. Existing messages and maintainer access are preserved.
-
-Each edit affects only the usernames you specify. The studio refreshes the list after each successful edit. Select **Reload latest changes** to see teammates' edits at any time.
-
-Repeated adds or removals leave the list unchanged. If two editors add and remove the same person, the last operation the server applies determines whether that person receives future messages.
-
-There is no fixed limit on the total number of recipients. Add up to 100 usernames at a time, including when creating an application. If a batch includes an unknown username or exceeds 100 entries, Relay rejects the entire batch.
-
-**Search recipients** matches any part of a username or display name, regardless of case. You can include the `@` prefix. Results are sorted by username and shown 50 per page. Use **Previous** and **Next** to browse. Clear the search to return to the full list.
+Maintainers can receive messages like any other user. Adding or removing a maintainer changes who can edit the application. It has no effect on message delivery.
 
 If someone else saves a change to the same channel while you are editing, the studio keeps your draft and rejects the outdated save. Copy any edits you want to keep, select **Reload latest changes**, then reapply them to the new version.
 
 ## Send a message
 
-Use your deployment URL with HTTPS outside local development. The following example uses Bash with `RELAY_TOKEN` set in the environment. Substitute an existing channel ID and approved username.
+Use your deployment URL with HTTPS outside local development. The following example uses Bash with `RELAY_TOKEN` set in the environment. Substitute an existing channel ID and an active Relay username.
+
+Set `recipientId` to one exact username without the `@` prefix. Each message goes only to that person. Unknown, suspended, pending-deletion and deleted accounts cannot receive new messages. Receiving a message gives no access to Notification studio.
+
+**Previously issued tokens can now send to any active Relay user.** Relay ignores old recipient lists. Check that your publishing server chooses the intended username for every message.
 
 ```bash
 curl --fail-with-body http://127.0.0.1:4310/api/v1/notifications \
@@ -46,9 +37,41 @@ curl --fail-with-body http://127.0.0.1:4310/api/v1/notifications \
   }'
 ```
 
+## Send to several users
+
+For the same card or template, send one `POST /api/v1/notifications` request with `recipientIds` instead of `recipientId`. Use 1–100 entries and one unique `eventId` for the whole request. Each active user gets a separate private conversation.
+
+```json
+{
+  "channelId": "n-CHANNEL-UUID",
+  "recipientIds": ["alex", "unknown.user", "maya", "alex"],
+  "eventId": "build-42-team",
+  "title": "Build 42 passed"
+}
+```
+
+If Alex and Maya are active and the second username is unknown, the API returns HTTP 200 with two receipts. Check both arrays, even when the request succeeds.
+
+```json
+{
+  "delivered": [
+    { "recipientId": "alex", "id": 42, "sent": 1798545600000 },
+    { "recipientId": "maya", "id": 43, "sent": 1798545600000 }
+  ],
+  "skipped": [
+    { "index": 1, "reason": "unavailable" },
+    { "index": 3, "reason": "duplicate" }
+  ]
+}
+```
+
+The zero-based `index` identifies the original input. Relay skips malformed values (`invalid`), unknown or inactive accounts (`unavailable`) and repeated usernames (`duplicate`). The audit trail records `notification-recipient-skipped` with the application, event ID, index, reason and username when well formed. Relay omits malformed values, notification content and tokens from these entries.
+
+An all-skipped batch returns an empty `delivered` array. An invalid single `recipientId` still returns HTTP 409 and records a skip. Invalid credentials, channel ownership, card content, conflicting event IDs or an invalid batch structure reject the entire request.
+
 ## Standard card
 
-Only `channelId`, `recipientId`, `eventId` and `title` are required. Relay formats the card, separates the details with a divider and adds the delivery time. The inbox preview shows the title followed by the first field value when present. For example, this request displays **New issue assigned · DEV-1024**.
+A standard card requires `channelId`, `eventId`, `title` and either `recipientId` or `recipientIds`. Relay formats the card, separates the details with a divider and adds the delivery time. The inbox preview shows the title followed by the first field value when present. For example, this request displays **New issue assigned · DEV-1024**.
 
 ```json
 {
@@ -82,7 +105,7 @@ Omit unused properties. Text is literal, including braces and markup. Relay stor
 
 ## API v1
 
-Each request uses `Authorization: Bearer <application-token>`. Send JSON with a known Content-Length of at most 256,000 bytes. The API accepts up to 300 v1 requests per minute per source address seen by the API, which can be a shared proxy. Studio access uses the signed-in user's reviewer role or application membership. An application token cannot change its audience.
+Each request uses `Authorization: Bearer <application-token>`. Send JSON with a known Content-Length of at most 256,000 bytes. The API accepts up to 300 v1 requests per minute per source address seen by the API, which can be a shared proxy. Studio access uses the signed-in user's reviewer role or application membership. Only reviewers can change maintainer access or manage tokens.
 
 | Method and path under `/api/v1` | JSON input | Success |
 | --- | --- | --- |
@@ -91,10 +114,10 @@ Each request uses `Authorization: Bearer <application-token>`. Send JSON with a 
 | POST `/templates` | `channelId`, `name` (1–64 characters) and a layout | `{"id":"…"}` |
 | PATCH `/templates/{id}` | Same fields as creation. Replace the name and entire layout within the original channel. | Template ID as above |
 | POST `/templates/preview` | `channelId` and standard card fields, or a custom layout or template | Resolved card or layout without sending it. |
-| POST `/notifications` | Preview fields plus `recipientId` (exact Relay handle) and `eventId` (nonblank string up to 128 characters) | `{"id":42,"sent":1798545600000}` with Unix milliseconds |
+| POST `/notifications` | Preview fields, `eventId` (nonblank, up to 128 characters) and either `recipientId` or `recipientIds` | Single receipt `{"id":42,"sent":1798545600000}` or batch `delivered` and `skipped` arrays. Times use Unix milliseconds. |
 | GET `/notifications/{id}` | No body | `id`, `sent`, `channelId`, `recipientId`, `eventId` for a stored delivery |
 
-A successful send confirms storage. It does not indicate that the user opened the message. Use a distinct event ID per recipient. For retries, repeat the same JSON object including key order. Relay returns the original receipt while the message exists and rejects different content with the same event ID. Final account removal deletes that recipient's deliveries and grants. Editing a channel updates its displayed identity for existing conversations.
+A successful send confirms storage. It does not indicate that the user opened the message. For retries, repeat the same JSON object including key order. While any deliveries for that event exist, Relay returns their original receipts and rejects changed content or recipients. To send to corrected usernames, use a new event ID and include only those users. A request with zero deliveries reserves no event ID. Final account removal deletes that recipient's deliveries. Editing a channel updates its displayed identity for existing conversations.
 
 ## Existing custom layouts
 
@@ -132,13 +155,13 @@ Insert `{{key}}` in text, field labels and values, list items or the entire prog
 
 ## Errors and operations
 
-HTTP 400 indicates malformed input, 401 an invalid or revoked token, 403 a rejected browser origin, 409 a validation, permission or event conflict (see `error` in the JSON response), 411 missing request length, 413 an oversized request and 429 rate limiting. On 429 wait for the next minute. Correct other 4xx responses before retrying. Limit each application to 100 approved recipients, 20 channels and 100 templates.
+HTTP 400 indicates malformed input, 401 an invalid or revoked token, 403 a rejected browser origin, 409 a validation, permission or event conflict (see `error` in the JSON response), 411 missing request length, 413 an oversized request and 429 rate limiting. On 429 wait for the next minute. Correct other 4xx responses before retrying. Limit each application to 20 channels and 100 templates.
 
 ### Integration decisions
 
-1. External servers publish private messages to approved Relay handles. Reviewers control credentials and share recipient management with assigned maintainers. This targets transactional alerts within Relay's existing deployment and polling latency.
+1. External servers choose one or more Relay usernames per request. Reviewers control credentials and assign maintainers.
 2. Synchronous JSON over HTTP gives publishers a durable receipt without a broker. Relay's existing live updates refresh the inbox after commit.
-3. A reviewer creates an application, assigns handles and issues or revokes its token in Notification studio. One application owns multiple channels and templates. Publishing creates a recipient thread on first delivery. Removing access prevents new deliveries and preserves history.
+3. One application owns multiple channels and templates. Publishing creates a recipient thread on first delivery. Revoking the token stops new deliveries and preserves history.
 4. The v1 contract uses UTF-8 JSON, bearer authentication and no-store responses. Successful calls return 200. Validation follows Relay's 409 error envelope. Invalid credentials return 401. Requests exceeding the size or rate limit return 413 or 429.
 5. Application writes serialize on the application row. Deliveries are immutable and deduplicated by application and event ID. Retry an identical delivery after a timeout with bounded backoff. Avoid retrying creation of channels or templates automatically. Inbox pages contain 50 newest messages before an exclusive ID.
 6. Extend v1 with optional fields. Coordinate migration to a new version before removing or changing required fields.

@@ -17,7 +17,6 @@ type Application = {
   id: string
   name: string
   enabled?: boolean
-  sampleRecipient?: string
   maintainers: Person[]
   channels: Channel[]
   templates: Template[]
@@ -73,7 +72,7 @@ function StandardExample({
   }
   const payload = {
     channelId: channelId || 'CHANNEL_ID',
-    recipientId: app.sampleRecipient || 'USERNAME',
+    recipientId: 'USERNAME',
     eventId: 'DEV-1024-assigned-001',
     ...example,
   }
@@ -110,8 +109,8 @@ function StandardExample({
         </div>
         {copyError && <small role="alert">Select the JSON below to copy it manually.</small>}
         <p>
-          Use the channel ID, an approved username, a unique event ID and a title. All other card
-          details are optional.
+          Replace USERNAME with an active Relay username. For a batch, replace recipientId with
+          recipientIds and an array of up to 100 usernames. Use a unique event ID per request.
         </p>
         {!channelId && <p role="status">Save the channel to get its ID.</p>}
         <pre>
@@ -160,7 +159,7 @@ function Preview({
   )
   const payload = {
     channelId: channelId || 'CHANNEL_ID',
-    recipientId: app.sampleRecipient || 'USERNAME',
+    recipientId: 'USERNAME',
     eventId: 'release-001',
     templateId: templateId || 'TEMPLATE_ID',
     data,
@@ -172,8 +171,8 @@ function Preview({
           <>
             <strong>POST /api/v1/notifications</strong>
             <p>
-              Send JSON with the Authorization header shown below. Use a unique event ID for each
-              delivery.
+              Replace USERNAME with an active Relay username. For a batch, replace recipientId with
+              recipientIds and an array of up to 100 usernames. Use a unique event ID per request.
             </p>
             <pre>
               Authorization: Bearer &lt;application-token&gt;{'\n'}Content-Type: application/json
@@ -215,173 +214,6 @@ function Preview({
   )
 }
 
-function usernames(text: string) {
-  return text
-    .split(/[,\s]+/)
-    .filter(Boolean)
-    .map((s) => s.replace(/^@/, ''))
-}
-
-type RecipientPage = {
-  recipients: Person[]
-  total: number
-  page: number
-  pageSize: number
-}
-
-function recipientRange({ page, pageSize, total }: RecipientPage, query: string) {
-  if (!total) return query.trim() ? 'No matching recipients' : 'No recipients yet'
-  if (total === 1) return '1 recipient'
-  if (total <= pageSize) return total + ' recipients'
-  const start = (page - 1) * pageSize + 1
-  const end = Math.min(page * pageSize, total)
-  return `${start}–${end} of ${total} recipients`
-}
-
-type RecipientChange =
-  | { action: 'add-recipient' | 'remove-recipient'; handle: string }
-  | { action: 'add-recipients'; recipients: string[] }
-
-function Recipients({
-  app,
-  update,
-}: {
-  app: Application
-  update: (change: RecipientChange) => Promise<boolean>
-}) {
-  const [entry, setEntry] = useState('')
-  const additions = [...new Set(usernames(entry))]
-  const overLimit = additions.length > 100
-  const [query, setQuery] = useState('')
-  const [page, setPage] = useState(1)
-  const [result, setResult] = useState<RecipientPage>()
-  const [error, setError] = useState('')
-  // Edits and manual refreshes replace the application object. Ignore any older searches.
-  useEffect(() => {
-    let current = true
-    setResult(undefined)
-    setError('')
-    const timer = setTimeout(
-      async () => {
-        const params = new URLSearchParams({ appId: app.id, q: query, page: String(page) })
-        try {
-          const data = await call<RecipientPage>('notification-studio/recipients?' + params)
-          if (current) setResult(data)
-        } catch (e) {
-          if (current) setError((e as Error).message)
-        }
-      },
-      query ? 220 : 0,
-    )
-    return () => {
-      current = false
-      clearTimeout(timer)
-    }
-  }, [app, query, page])
-  return (
-    <div className="nt-recipients">
-      <div className="nt-form nt-team">
-        <strong>
-          <UsersRound />
-          Recipients · {app.name}
-        </strong>
-        <p>
-          Recipients can receive messages from all channels. Removing someone keeps their message
-          history.
-        </p>
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault()
-            if (!additions.length || overLimit) return
-            const saved = await update(
-              additions.length === 1
-                ? { action: 'add-recipient', handle: additions[0] }
-                : { action: 'add-recipients', recipients: additions },
-            )
-            if (saved) setEntry('')
-          }}
-        >
-          <label>
-            Recipient usernames
-            <input
-              placeholder="@alex, @maya"
-              autoComplete="off"
-              value={entry}
-              onChange={(e) => setEntry(e.target.value)}
-            />
-          </label>
-          <button className="nt-primary" disabled={!additions.length || overLimit}>
-            <UserPlus />
-            {additions.length > 1 ? 'Add recipients' : 'Add recipient'}
-          </button>
-        </form>
-        <small role={overLimit ? 'alert' : undefined}>Add up to 100 recipients per request.</small>
-      </div>
-      <div className="nt-form nt-directory">
-        <label>
-          Search recipients
-          <input
-            type="search"
-            placeholder="Username or display name"
-            maxLength={100}
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value)
-              setPage(1)
-            }}
-          />
-        </label>
-        {error && <p role="alert">{error}</p>}
-        {!error && !result && <small>Loading recipients…</small>}
-        {result && (
-          <div className="nt-line nt-pages">
-            <small aria-live="polite">{recipientRange(result, query)}</small>
-            {result.total > result.pageSize && (
-              <>
-                <button disabled={result.page === 1} onClick={() => setPage(result.page - 1)}>
-                  Previous
-                </button>
-                <button
-                  disabled={result.page * result.pageSize >= result.total}
-                  onClick={() => setPage(result.page + 1)}
-                >
-                  Next
-                </button>
-              </>
-            )}
-          </div>
-        )}
-        {result && result.total > 0 && (
-          <div className="nt-results">
-            {result.recipients.map(({ handle, display_name }) => (
-              <div key={handle} className="nt-person">
-                <Avatar name={display_name} />
-                <div>
-                  <strong>{display_name}</strong>
-                  <small>@{handle}</small>
-                </div>
-                <button
-                  aria-label={'Remove @' + handle}
-                  onClick={() => {
-                    if (
-                      confirm(
-                        'Stop sending notifications from ' + app.name + ' to @' + handle + '?',
-                      )
-                    )
-                      void update({ action: 'remove-recipient', handle })
-                  }}
-                >
-                  Remove
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}
-
 function Maintainers({
   app,
   reviewer,
@@ -402,8 +234,8 @@ function Maintainers({
         <UsersRound /> Maintainers · {app.name}
       </strong>
       <p>
-        Maintainers can edit channels, templates and recipients in this application. Only reviewers
-        manage maintainers and API tokens.
+        Maintainers can edit channels and templates. Only reviewers manage maintainers and API
+        tokens.
       </p>
       {reviewer && (
         <form
@@ -473,8 +305,6 @@ export function NotificationStudio({
   const [templateId, setTemplate] = useState<string>()
   const standard = templateId === undefined
   const [appName, setAppName] = useState('')
-  const [audience, setAudience] = useState(me)
-  const initialRecipients = [...new Set(usernames(audience))]
   const [token, setToken] = useState('')
   const [tab, setTab] = useState('Profile')
   const [profile, setProfile] = useState<Profile>({ name: '', description: '', avatar: '' })
@@ -491,13 +321,11 @@ export function NotificationStudio({
     'Profile',
     ...(standard ? [] : ['Preview']),
     'API JSON',
-    'Recipients',
     'Maintainers',
     ...(reviewer ? ['Access'] : []),
   ]
   function load(application?: Application, channel?: Channel) {
     setAppId(application?.id ?? '')
-    setAudience(me)
     setChannel(channel?.id)
     setRevision(channel?.revision)
     setTemplate(undefined)
@@ -554,7 +382,7 @@ export function NotificationStudio({
       const result = await call<{ id: string; token: string }>('notification-studio/application', {
         appId,
         action,
-        ...(action === 'create' ? { name: appName, recipients: initialRecipients } : {}),
+        ...(action === 'create' ? { name: appName } : {}),
       })
       setToken(result.token)
       const items = await reload()
@@ -563,28 +391,6 @@ export function NotificationStudio({
         setAppName('')
       } else setNotice(action === 'issue' ? 'Token issued' : 'Token revoked')
     })
-  }
-  async function updateRecipients(change: RecipientChange) {
-    if (!app) return false
-    let succeeded = false
-    await run(async () => {
-      const { sampleRecipient, changed } = await call<{ sampleRecipient: string; changed: number }>(
-        'notification-studio/application',
-        { appId, ...change },
-      )
-      setApps((items) =>
-        items?.map((item) => (item.id === appId ? { ...item, sampleRecipient } : item)),
-      )
-      if (change.action === 'remove-recipient') {
-        setNotice('@' + change.handle + (changed ? ' removed' : ' was already removed'))
-      } else if (!changed) {
-        setNotice('Already on the recipient list')
-      } else {
-        setNotice(changed === 1 ? '1 recipient added' : changed + ' recipients added')
-      }
-      succeeded = true
-    })
-    return succeeded
   }
   async function updateTeam(action: 'add-maintainer' | 'remove-maintainer', handle: string) {
     let succeeded = false
@@ -613,7 +419,7 @@ export function NotificationStudio({
         setName(template.name)
         setLayout(template.layout)
       }
-      if (latest?.id === appId && ['Maintainers', 'Recipients', 'Access'].includes(tab)) setTab(tab)
+      if (latest?.id === appId && ['Maintainers', 'Access'].includes(tab)) setTab(tab)
       if (latest?.id !== appId) setToken('')
       setNotice('Loaded latest changes')
     })
@@ -729,7 +535,7 @@ export function NotificationStudio({
                 <option value="">+ New template</option>
               </select>
             </label>
-            {!['Maintainers', 'Recipients', 'Access'].includes(tab) && (
+            {!['Maintainers', 'Access'].includes(tab) && (
               <button
                 className="nt-primary"
                 disabled={(!standard && !name.trim()) || !profile.name.trim()}
@@ -773,9 +579,7 @@ export function NotificationStudio({
           {notice}
         </div>
       )}
-      {app && tab === 'Recipients' ? (
-        <Recipients key={app.id} app={app} update={updateRecipients} />
-      ) : app && tab === 'Maintainers' ? (
+      {app && tab === 'Maintainers' ? (
         <Maintainers key={app.id} app={app} reviewer={reviewer} me={me} update={updateTeam} />
       ) : !app || tab === 'Access' ? (
         <div className="nt-form">
@@ -791,20 +595,13 @@ export function NotificationStudio({
                   onChange={(e) => setAppName(e.target.value)}
                 />
               </label>
-              <label>
-                Recipient usernames
-                <textarea rows={2} value={audience} onChange={(e) => setAudience(e.target.value)} />
-              </label>
               <p>
-                Enter up to 100 Relay usernames separated by commas. You can add more recipients
-                after creation.
+                Your application can send notifications to any active Relay username through the
+                API.
               </p>
-              {initialRecipients.length > 100 && (
-                <small role="alert">Add up to 100 recipients per request.</small>
-              )}
               <button
                 className="nt-primary"
-                disabled={!appName.trim() || initialRecipients.length > 100}
+                disabled={!appName.trim()}
                 onClick={() => configure('create')}
               >
                 <Plus />
@@ -815,7 +612,10 @@ export function NotificationStudio({
           {app && reviewer && (
             <>
               <strong>API token</strong>
-              <p>Use this server-side token to manage channels and send notifications.</p>
+              <p>
+                This server-side token can manage channels and send notifications to any active
+                Relay user.
+              </p>
               <div className="nt-line">
                 <button onClick={() => configure('issue')}>
                   <KeyRound />

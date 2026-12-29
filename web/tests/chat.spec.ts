@@ -128,6 +128,11 @@ test('Meetings let accepted guests join, hear the host and leave', async ({ base
     const editor = guest.getByRole('dialog', { name: 'New meeting' })
     await expect(editor.getByRole('combobox', { name: 'Event type' })).toHaveCount(0)
     await editor.getByLabel('Title', { exact: true }).fill('Standup from Meetings')
+    // Today's 09:00 slot may already have ended, which removes it from pending invitations.
+    const date = editor.getByLabel('Date', { exact: true })
+    const tomorrow = new Date(await date.inputValue())
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1)
+    await date.fill(tomorrow.toISOString().slice(0, 10))
     await editor.getByLabel('Start time').fill('09:00')
     await editor.getByLabel('End time').fill('10:00')
     await editor.getByRole('button', { name: 'Add participants' }).click()
@@ -140,6 +145,7 @@ test('Meetings let accepted guests join, hear the host and leave', async ({ base
     await guest.getByRole('button', { name: 'Calendar', exact: true }).click()
     const calendar = guest.getByRole('dialog', { name: 'Calendar', exact: true })
     await calendar.getByRole('button', { name: 'Day', exact: true }).click()
+    await calendar.getByRole('button', { name: 'Next day', exact: true }).click()
     await expect(calendar.getByText('Standup from Meetings', { exact: true })).toBeVisible()
     await expect(host.getByRole('button', { name: 'Invitations', exact: true })).toContainText('1')
   } finally {

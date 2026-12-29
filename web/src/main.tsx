@@ -43,7 +43,8 @@ import './floating.css'
 import './messages.css'
 import './groups.css'
 import { CalendarPanel } from './calendar'
-import { CalendarReminders, MeetingMessage } from './calendar-details'
+import { CalendarReminders, MeetingMessage, useCalendarReminders } from './calendar-details'
+import { MeetingButton, Meetings } from './meetings'
 import { GroupDetails } from './group-details'
 import { ContactDetails, ConversationOptions } from './conversation-details'
 import { EmojiLibrary, SaveEmoji, WordEmoji } from './emoji'
@@ -1467,6 +1468,7 @@ function Conversation({
 type Panel =
   | 'Account'
   | 'Calendar'
+  | 'Meetings'
   | 'Contacts'
   | 'Requests'
   | 'Add contact'
@@ -1527,6 +1529,15 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
   const [arrival, setArrival] = useState<{ peer: string; id: number }>()
   const previousThreads = useRef(threads)
   const contacts = threads.filter((t) => !t.members && t.state === 'connected')
+  const scheduleContacts = contacts.map(({ peer, title, avatar, status }) => ({
+    handle: peer,
+    display_name: title,
+    avatar,
+    status,
+  }))
+  const reminders = useCalendarReminders(me, inbox.calendarAlerts ?? [])
+  const meetingWindows = inbox.meetingWindows ?? []
+  const invitationCount = inbox.invitationCount ?? 0
   const requests = threads.filter((t) => ['sent', 'received'].includes(t.state))
   const chats = threads
     .filter((t) => t.messages.length || t.members || t.state === 'connected')
@@ -1757,18 +1768,16 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
             <UsersRound />
             <span>Contacts</span>
           </button>
-          <button
-            title="Calendar"
-            aria-label="Calendar"
-            aria-description={
-              inbox.invitationCount ? inbox.invitationCount + ' pending invitations' : undefined
-            }
-            onClick={() => openCalendar()}
-          >
+          <button title="Calendar" aria-label="Calendar" onClick={() => openCalendar()}>
             <CalendarDays />
             <span>Calendar</span>
-            {!!inbox.invitationCount && <em>{inbox.invitationCount}</em>}
           </button>
+          <MeetingButton
+            windows={meetingWindows}
+            alerts={reminders.visible}
+            count={invitationCount}
+            open={() => modal('Meetings')}
+          />
           <button title="Requests" onClick={() => modal('Requests')}>
             <Inbox />
             <span>Requests</span>
@@ -1887,7 +1896,7 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
         <Conversation
           key={current.peer + ':' + current.period_id}
           thread={current}
-          calendarOpen={panel === 'Calendar'}
+          calendarOpen={panel === 'Calendar' || panel === 'Meetings'}
           threads={inbox.threads}
           calls={calls}
           me={me}
@@ -1978,28 +1987,32 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
           />
         </Modal>
       )}
-      {!panel && !joinKey && !!inbox.calendarAlerts?.length && (
+      {!panel && !joinKey && (
         <CalendarReminders
-          me={me}
-          alerts={inbox.calendarAlerts}
-          open={(date) => openCalendar(undefined, date)}
+          {...reminders}
+          open={(item) =>
+            meetingWindows.some((w) => w.id === item.id)
+              ? modal('Meetings')
+              : openCalendar(undefined, new Date(item.start))
+          }
+        />
+      )}
+      {panel === 'Meetings' && !joinKey && (
+        <Meetings
+          self={self}
+          contacts={scheduleContacts}
+          invitationCount={invitationCount}
+          refresh={refresh}
+          revision={inbox}
+          close={() => modal()}
         />
       )}
       {panel === 'Calendar' && !joinKey && (
         <CalendarPanel
           self={self}
-          reminders={
-            !!inbox.calendarAlerts?.length && (
-              <CalendarReminders me={me} alerts={inbox.calendarAlerts} />
-            )
-          }
-          contacts={contacts.map(({ peer, title, avatar, status }) => ({
-            handle: peer,
-            display_name: title,
-            avatar,
-            status,
-          }))}
-          invitationCount={inbox.invitationCount ?? 0}
+          reminders={<CalendarReminders {...reminders} />}
+          contacts={scheduleContacts}
+          invitationCount={invitationCount}
           refresh={refresh}
           close={() => modal()}
           revision={inbox}
@@ -2007,7 +2020,7 @@ function App({ inbox, info, session }: { inbox: InboxData; info: Info; session: 
           initialDate={calendar.date}
         />
       )}
-      {panel && panel !== 'Calendar' && !joinKey && (
+      {panel && panel !== 'Calendar' && panel !== 'Meetings' && !joinKey && (
         <Modal key={panel} title={panel} close={() => modal()}>
           {panel === 'Account' && (
             <>

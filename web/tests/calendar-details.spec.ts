@@ -45,10 +45,30 @@ async function setup(page: Page) {
     ],
     invites: [],
     invitationCount: 1,
+    meetingWindows: [
+      { id: 'planning', start, end: owned.end },
+      { id: 'daily', start: start - 3600000, end: start + 60000 },
+    ],
     calendarAlerts: [{ id: 'planning', title: 'Planning session', start }],
   }
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname
+    if (path === '/api/calendar/meetings') {
+      const past = new URL(route.request().url()).searchParams.get('history') === 'true'
+      return route.fulfill({
+        json: past
+          ? [
+              {
+                ...owned,
+                id: 'past',
+                title: 'Previous review',
+                start: start - 86400000,
+                end: start - 82800000,
+              },
+            ]
+          : [owned, ...(invitation.participants[1].response === 'accepted' ? [invitation] : [])],
+      })
+    }
     if (path === '/api/calendar/availability')
       return route.fulfill({ json: [{ start, end: start + 3600_000 }] })
     if (path === '/api/calendar')
@@ -78,13 +98,17 @@ test('Compact navigation shows pending invitations and lets users dismiss remind
   await page.setViewportSize({ width: 320, height: 680 })
   await setup(page)
   const nav = page.getByRole('navigation')
-  await expect(nav.getByRole('button', { name: 'Calendar', exact: true })).toContainText('1')
+  const meetings = nav.getByRole('button', { name: 'Meetings', exact: true })
+  await expect(meetings).toContainText('1')
+  await expect(meetings.locator('.meeting-dot')).toBeVisible()
+  await expect(meetings.locator('.meeting-bell')).toBeVisible()
   expect(await nav.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
   const reminder = page.getByRole('status').filter({ hasText: 'Planning session' })
   await expect(reminder).toBeVisible()
   await page.getByTitle('Conversation details').click({ trial: true })
   await page.screenshot({ path: info.outputPath('compact-nav.png') })
   await reminder.getByRole('button', { name: 'Dismiss reminder for Planning session' }).click()
+  await expect(meetings.locator('.meeting-bell')).toHaveCount(0)
   await expect(reminder).toHaveCount(0)
   await page.reload()
   await expect(nav).toBeVisible()
@@ -103,6 +127,48 @@ test('Compact navigation shows pending invitations and lets users dismiss remind
   const calendar = page.getByRole('dialog', { name: 'Calendar', exact: true })
   await expect(calendar.getByText('Busy', { exact: true })).toBeVisible()
   await expect(calendar.getByRole('button', { name: 'Month', exact: true })).toHaveCount(0)
+})
+
+test('Standalone Meetings shows personal history, invitations, countdowns and live indicators', async ({
+  page,
+}, info) => {
+  await setup(page)
+  const nav = page.getByRole('navigation')
+  const button = nav.getByRole('button', { name: 'Meetings', exact: true })
+  await expect(button).toHaveAccessibleDescription(
+    /Meeting in progress.*Starting at.*1 pending invitation/,
+  )
+  for (const width of [320, 375, 390, 768, 920, 1024, 1366]) {
+    await page.setViewportSize({ width, height: 780 })
+    expect(
+      await nav.locator('.primary-links').evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true)
+    await expect(button).toBeInViewport()
+  }
+  await page.screenshot({ animations: 'disabled', path: info.outputPath('meetings-nav.png') })
+  await button.click()
+  const list = page.getByRole('dialog', { name: 'Meetings', exact: true })
+  await expect(list.getByText('In 5 min')).toBeVisible()
+  await list.getByRole('button', { name: 'History' }).click()
+  await expect(list.getByText('Previous review')).toBeVisible()
+  await expect(list.getByText('Planning session')).toHaveCount(0)
+  await expect(list.getByRole('button', { name: 'Join' })).toHaveCount(0)
+  await list.getByText('Previous review').click()
+  const details = page.getByRole('dialog', { name: 'Event details' })
+  await expect(details).toBeVisible()
+  await expect(details.getByRole('button', { name: 'Cancel event' })).toHaveCount(0)
+  await details.getByRole('button', { name: 'Close' }).click()
+  await list.getByRole('button', { name: 'Upcoming' }).click()
+  const invites = list.getByRole('button', { name: 'Invitations' })
+  await expect(invites).toContainText('1')
+  await invites.click()
+  await page.getByRole('button', { name: 'Accept', exact: true }).click()
+  await expect(page.getByText('No meeting invitations.')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(invites).not.toContainText('1')
+  await expect(list.getByText('Design review')).toBeVisible()
+  await list.getByRole('button', { name: 'Close meetings' }).click()
+  await expect(button.locator('em')).toHaveCount(0)
 })
 
 test('Invitations include meeting details and participants and allow accepting after ignoring', async ({

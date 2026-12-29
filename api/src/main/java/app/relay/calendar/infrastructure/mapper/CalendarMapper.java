@@ -3,6 +3,7 @@ package app.relay.calendar.infrastructure.mapper;
 import app.relay.calendar.model.record.Alert;
 import app.relay.calendar.model.record.Busy;
 import app.relay.calendar.model.record.InvitationPost;
+import app.relay.calendar.model.record.MeetingWindow;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -79,4 +80,13 @@ public interface CalendarMapper {
       @Param("actor") String actor, @Param("end") long end, @Param("start") long start);
 
   List<Map<String, Object>> invitations(@Param("actor") String actor, @Param("now") long now);
+
+  List<Map<String, Object>> meetings(
+      @Param("actor") String actor, @Param("now") long now, @Param("history") boolean history);
+
+  List<MeetingWindow> meetingWindows(
+      @Param("actor") String actor, @Param("now") long now, @Param("tomorrow") long tomorrow);
+
+  String activeMeetingLocation(
+      @Param("id") String id, @Param("actor") String actor, @Param("now") long now);
 }

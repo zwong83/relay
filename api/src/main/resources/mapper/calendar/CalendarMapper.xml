@@ -84,7 +84,7 @@
   <select id="invitationCount" resultType="int">
     select count(*) from calendar_events e join accounts peer on peer.handle=e.organizer
       join calendar_participants mine on mine.event_id=e.id
-      where mine.response='pending' and <include refid="visibleInvitation"/>
+      where mine.response='pending' and e.ends_at&gt;#{now} and <include refid="visibleInvitation"/>
   </select>
 
   <select id="alerts" resultType="app.relay.calendar.model.record.Alert">
@@ -135,7 +135,39 @@
 
   <select id="invitations" resultType="map">
     <include refid="eventRoster"/>
-    <include refid="visibleInvitation"/>
+    e.ends_at&gt;#{now} and <include refid="visibleInvitation"/>
     <include refid="eventOrder"/>
+  </select>
+
+  <sql id="myMeetings">
+    mine.handle=#{actor} and mine.response='accepted'
+    and e.kind='meeting'
+  </sql>
+
+  <select id="meetings" resultType="map">
+    <include refid="eventRoster"/>
+    <include refid="myMeetings"/>
+    <choose>
+      <when test="history">
+        and e.ends_at&lt;=#{now}
+        order by e.starts_at desc, e.id, case when p.handle=e.organizer then 0 else 1 end, p.handle
+      </when>
+      <otherwise>
+        and e.ends_at&gt;#{now}
+        <include refid="eventOrder"/>
+      </otherwise>
+    </choose>
+  </select>
+
+  <select id="meetingWindows" resultType="app.relay.calendar.model.record.MeetingWindow">
+    select e.id, e.starts_at, e.ends_at from calendar_events e
+    join calendar_participants mine on mine.event_id=e.id
+    where <include refid="myMeetings"/> and e.ends_at&gt;#{now} and e.starts_at&lt;=#{tomorrow}
+  </select>
+
+  <select id="activeMeetingLocation" resultType="string">
+    select e.location from calendar_events e
+    join calendar_participants mine on mine.event_id=e.id
+    where e.id=#{id} and e.starts_at&lt;=#{now} and e.ends_at&gt;#{now} and <include refid="myMeetings"/>
   </select>
 </mapper>

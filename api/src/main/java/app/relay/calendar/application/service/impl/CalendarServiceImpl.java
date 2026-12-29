@@ -16,6 +16,7 @@ import app.relay.calendar.model.record.Decision;
 import app.relay.calendar.model.record.Event;
 import app.relay.calendar.model.record.Input;
 import app.relay.calendar.model.record.InvitationPost;
+import app.relay.calendar.model.record.MeetingWindow;
 import app.relay.calendar.model.record.Participant;
 import app.relay.calendar.model.record.Slot;
 import app.relay.shared.domain.ConflictException;
@@ -219,6 +220,18 @@ public class CalendarServiceImpl implements CalendarService {
   public List<Event> invitations() {
     String me = access.me();
     return events(me, repository.invitations(me, clock.millis()));
+  }
+
+  @Override
+  public List<Event> meetings(boolean history) {
+    String me = access.me();
+    return events(me, repository.meetings(me, clock.millis(), history));
+  }
+
+  @Override
+  public List<MeetingWindow> meetingWindows(String me) {
+    long now = clock.millis();
+    return repository.meetingWindows(me, now, now + DAY);
   }
 
   @Override

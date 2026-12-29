@@ -20,6 +20,7 @@ import { Dropdown } from './dropdown'
 import './event-editor.css'
 
 type EditorProps = {
+  meetingOnly?: boolean
   self: Self
   contacts: Profile[]
   initialGuest?: Profile
@@ -224,6 +225,7 @@ function Participants({
 }
 
 export function EventEditor({
+  meetingOnly = false,
   self,
   contacts,
   initialGuest,
@@ -234,6 +236,7 @@ export function EventEditor({
   close,
 }: EditorProps) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const heading = meetingOnly ? 'New meeting' : 'New event'
   const [kind, setKind] = useState<EventKind>('meeting')
   const [day, setDay] = useState(dateKey(date))
   const [lastDay, setLastDay] = useState(day)
@@ -302,7 +305,7 @@ export function EventEditor({
     <dialog
       ref={dialog}
       className="event-editor"
-      aria-label="New event"
+      aria-label={heading}
       onCancel={(event) => {
         event.preventDefault()
         if (!saving) close()
@@ -310,24 +313,26 @@ export function EventEditor({
     >
       <header>
         <CalendarPlus />
-        <strong>New event</strong>
+        <strong>{heading}</strong>
         <button type="button" aria-label="Close event editor" disabled={saving} onClick={close}>
           <X />
         </button>
       </header>
       <form className="stack" onSubmit={submit}>
         <fieldset disabled={saving}>
-          <div className="event-pair">
-            <Dropdown
-              name="kind"
-              label="Event type"
-              defaultValue="meeting"
-              options={kinds}
-              onChange={(next) => {
-                setKind(next as EventKind)
-                setAllDay(next === 'leave' || next === 'holiday')
-              }}
-            />
+          <div className={meetingOnly ? undefined : 'event-pair'}>
+            {!meetingOnly && (
+              <Dropdown
+                name="kind"
+                label="Event type"
+                defaultValue="meeting"
+                options={kinds}
+                onChange={(next) => {
+                  setKind(next as EventKind)
+                  setAllDay(next === 'leave' || next === 'holiday')
+                }}
+              />
+            )}
             <Dropdown
               name="alertMinutes"
               label="Alert before start"
@@ -339,7 +344,7 @@ export function EventEditor({
             Title
             <input
               name="title"
-              placeholder="Give your event a title"
+              placeholder={meetingOnly ? 'Give your meeting a title' : 'Give your event a title'}
               maxLength={120}
               required
               autoFocus
@@ -463,7 +468,7 @@ export function EventEditor({
             Cancel
           </button>
           <button className="primary" disabled={saving || !!invalid}>
-            {saving ? 'Creating…' : 'Create event'}
+            {saving ? 'Creating…' : meetingOnly ? 'Create meeting' : 'Create event'}
           </button>
         </div>
       </form>

@@ -37,6 +37,7 @@ import org.springframework.test.web.servlet.MockMvc;
       "spring.datasource.url=jdbc:h2:mem:tests;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;LOCK_TIMEOUT=10000",
       "RELAY_CONTENT_KEY=${random.uuid}",
       "relay.events=",
+      "relay.rabbitmq.enabled=false",
       "relay.holidays=2031-01-01,2031-01-03",
       "relay.password-denylist="
     })
@@ -133,6 +134,49 @@ class ChatTest {
         mvc.perform(request.header("Authorization", "Bearer " + token)).andReturn().getResponse();
     assertEquals(status, response.getStatus(), response.getContentAsString());
     return json.readTree(response.getContentAsByteArray());
+  }
+
+  @Test
+  void notificationAppIdsAreReadableUniqueAndSafeForRouting() throws Exception {
+    String path = "notification-studio/application";
+    var create = Map.of("action", "create", "name", "Payroll & HR");
+    long prior = db.queryForObject("select nextval('notification_app_seq')", Long.class);
+    String legacy =
+        "payroll-hr-" + String.format("%6s", Long.toString(prior + 1, 36)).replace(' ', '0');
+    db.update("insert into notification_apps(id,name) values(?, 'Old app')", legacy);
+    String id = postAs(C, path, create).path("id").asText();
+    assertTrue(id.matches("payroll-hr-[0-9a-z]{6}"));
+    assertEquals(prior + 2, Long.parseLong(id.substring("payroll-hr-".length()), 36));
+    assertEquals(
+        "Old app",
+        db.queryForObject("select name from notification_apps where id=?", String.class, legacy));
+    for (String key : List.of("id", "appId")) {
+      api(C, path, Map.of("action", "create", "name", "Rejected", key, "people-ops"), 409);
+    }
+    api(A, path, Map.of("action", "issue-rabbit", "appId", id), 409);
+  }
+
+  @Test
+  void simultaneousApplicationsWithTheSameNameHaveDifferentIds() throws Exception {
+    var create = Map.of("action", "create", "name", "Shared Service");
+    try (var pool = Executors.newFixedThreadPool(4)) {
+      var start = new CountDownLatch(1);
+      var requests = new ArrayList<Future<String>>();
+      for (int i = 0; i < 4; i++)
+        requests.add(
+            pool.submit(
+                () -> {
+                  start.await();
+                  return postAs(C, "notification-studio/application", create).path("id").asText();
+                }));
+      start.countDown();
+      var ids = new HashSet<String>();
+      for (var request : requests) {
+        String id = request.get(10, TimeUnit.SECONDS);
+        assertTrue(id.matches("shared-service-[0-9a-z]{6}"));
+        assertTrue(ids.add(id));
+      }
+    }
   }
 
   @Test

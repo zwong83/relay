@@ -2,11 +2,18 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="app.relay.notifications.infrastructure.mapper.NotificationMapper">
   <select id="apps" resultType="map">
-    select id,name,(token_hash is not null) as enabled from notification_apps
+    select a.id,a.name,(a.token_hash is not null) as enabled
+    <if test="reviewer">
+      ,p.id as publisher,(p.retry_at is not null) as pending
+    </if>
+    from notification_apps a
+    <if test="reviewer">
+      left join notification_publishers p on p.app=a.id
+    </if>
     <if test="!reviewer">
       where id in (select app from notification_maintainers where handle=#{handle})
     </if>
-    order by name,id
+    order by a.name,a.id
   </select>
 
   <select id="assignments" resultType="string">
@@ -32,9 +39,46 @@
     update notification_channels set revision=revision+1 where id=#{id}
   </update>
 
+  <select id="nextApplicationNumber" resultType="long" useCache="false" flushCache="true">
+    select nextval('notification_app_seq')
+  </select>
+
   <insert id="createApp">
-    insert into notification_apps(id,name) values(#{id},#{name})
+    insert into notification_apps(id,name) select #{id},#{name}
+    where not exists (select 1 from notification_publishers where id=#{id})
+    on conflict do nothing
   </insert>
+
+  <insert id="createPublisher">
+    insert into notification_publishers(app,id,secret,retry_at) select #{app},#{id},#{secret},0
+    where not exists (select 1 from notification_apps where id=#{id} and id&lt;&gt;#{app})
+    on conflict do nothing
+  </insert>
+
+  <update id="rotatePublisher">
+    update notification_publishers set secret=#{secret},retry_at=0 where app=#{app}
+  </update>
+
+  <select id="appName" resultType="string">
+    select name from notification_apps where id=#{app}
+  </select>
+
+  <select id="lockPublisherApp" resultType="string">
+    select id from notification_apps where id=(
+      select app from notification_publishers where id=#{publisher}
+    ) for update
+  </select>
+
+  <select id="pendingPublisher" resultType="map">
+    select id,secret from notification_publishers where retry_at &lt;= #{now}
+    order by retry_at,id limit 1 for update skip locked
+  </select>
+
+  <update id="finishPublisher">
+    update notification_publishers set retry_at=#{retryAt,jdbcType=BIGINT}
+    <if test="retryAt == null">,secret=null</if>
+    where id=#{id}
+  </update>
 
   <select id="lockApp" resultType="string">
     select id from notification_apps where id=#{id} for update

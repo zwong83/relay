@@ -40,9 +40,11 @@ The API encrypts message bodies, notification layouts and delivery snapshots, at
 
 ### App notifications
 
+[RabbitMQ](rabbitmq.md) is enabled by default for asynchronous publishing from any AMQP 0-9-1 client. Creating an application in Notification studio automatically provisions a dedicated exchange, binding and write-only account. HTTP remains available for synchronous delivery. Both paths use the same notification JSON, recipient rules and event IDs.
+
 Use the [Relay Java SDK](sdk/java/README.md) for synchronous delivery or enable its [optional JDBC outbox](sdk/java/README.md#optional-outbox) for durable retries, failure tracking and manual retry. Both modes use the same `app.relay:relay-java` dependency and HTTP API.
 
-As a reviewer, open **Account settings → Notification studio**. Create an application by name. Keep **Standard card** selected, set the channel picture, name and description in **Profile**, then select **Save channel**. **API JSON** shows the card and a sample request with the generated channel ID. Issue a server token in **Access**.
+As a reviewer, open **Account settings → Notification studio** and enter an application name. Relay generates a permanent ID such as `release-monitor-000001` using the name and a shared Base36 sequence. Under **Access**, save the one-time RabbitMQ password and wait for **Ready**. Issue a separate token here if using HTTP. Keep **Standard card** selected, set the channel picture, name and description in **Profile**, then select **Save channel**. **API JSON** shows the card and a sample request with the generated channel ID.
 
 To share an application, select **Maintainers**, enter an existing Relay username and choose **Add maintainer**. Maintainers can create and edit the application's channels and templates. Reviewers manage the team and API tokens.
 
@@ -124,9 +126,9 @@ From PowerShell in the repository root:
 .\start.ps1
 ```
 
-The script creates `.env` with independent random database and content secrets if the file does not exist, then runs `docker compose --profile app up -d --build --wait`. If `.env` already exists, both secrets must be present. Keep this file with your database backups; replacing the content key makes existing encrypted content unreadable.
+The script creates `.env` with independent random database, content and broker secrets, then runs `docker compose --profile app up -d --build --wait`. It adds a missing broker password on upgrade and requires the existing database and content keys. Back up this file securely. Replacing the content key makes existing encrypted content unreadable.
 
-For another shell, create a root `.env` containing `RELAY_DB_PASSWORD` and `RELAY_CONTENT_KEY` with independent random values; the content key must be at least 32 characters. Then run:
+For another shell, set `RELAY_DB_PASSWORD`, `RELAY_CONTENT_KEY` and `RELAY_RABBITMQ_PASSWORD` in the root `.env` with independent random values. Use at least 32 characters for the content key. Start the stack with the following command.
 
 ```sh
 docker compose --profile app up -d --build --wait
@@ -149,7 +151,7 @@ Stop the stack with `docker compose --profile app down`. PostgreSQL data remains
 Use JDK 21, Maven 3.9+, Node.js 22.15+ and Docker Compose. Prepare the root `.env` described above. For a new checkout, this Node.js command creates the file and refuses to overwrite an existing one:
 
 ```sh
-node -e "const { randomBytes } = require('node:crypto'); require('node:fs').writeFileSync('.env', ['RELAY_DB_PASSWORD', 'RELAY_CONTENT_KEY'].map(key => key + '=' + randomBytes(32).toString('hex')).join('\n') + '\n', { flag: 'wx' })"
+node -e "const { randomBytes } = require('node:crypto'); require('node:fs').writeFileSync('.env', ['RELAY_DB_PASSWORD', 'RELAY_CONTENT_KEY', 'RELAY_RABBITMQ_PASSWORD'].map(key => key + '=' + randomBytes(32).toString('hex')).join('\n') + '\n', { flag: 'wx' })"
 ```
 
 If the full Docker stack is running, stop its API and web containers first with `docker compose --profile app stop api web` to free their ports. Start the dependencies from the repository root:
@@ -177,6 +179,8 @@ Defaults are in [`application.properties`](api/src/main/resources/application.pr
 | Setting | Purpose / default |
 | --- | --- |
 | `RELAY_DB_PASSWORD` | Local PostgreSQL password; required by Compose. |
+| `RELAY_RABBITMQ_PASSWORD` | Local broker administrator password. RabbitMQ uses loopback ports 4316 for publishing and 4317 for management. |
+| `RELAY_RABBITMQ_ENABLED` | Defaults to `true`. Set to `false` for HTTP-only processing. |
 | `RELAY_CONTENT_KEY` | Persistent content encryption secret; required by the API, at least 32 characters. |
 | `SPRING_DATASOURCE_URL` | Host default: `jdbc:postgresql://127.0.0.1:4313/relay`. H2 is used by isolated tests. |
 | `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` | Database credentials; default username `relay`, password from `RELAY_DB_PASSWORD`. |
@@ -237,6 +241,7 @@ Populate the root `.env` with the following settings before running `docker comp
 | --- | --- |
 | `RELAY_SITE` | TLS hostname, such as `relay.example.com`; DNS must resolve to the host. |
 | `RELAY_DB_PASSWORD`, `RELAY_APP_PASSWORD` | Separate PostgreSQL administrator and application-role passwords. |
+| `SPRING_RABBITMQ_HOST`, `SPRING_RABBITMQ_USERNAME`, `SPRING_RABBITMQ_PASSWORD`, `RELAY_RABBITMQ_MANAGEMENT_URL` | External AMQPS broker and private HTTPS management endpoint for [automatic provisioning](rabbitmq.md#hosted-configuration). |
 | `RELAY_CONTENT_KEY`, `RELAY_BACKUP_KEY` | Persistent application content key and pgBackRest repository encryption passphrase. |
 | `RELAY_FROM`, `RELAY_REVIEWER`, `RELAY_SUPPORT` | Sender, initial reviewer and support email addresses. |
 | `RELAY_HOLIDAYS` | Service holiday calendar; hosted Compose requires a nonempty value. |

@@ -13,13 +13,115 @@ import {
 type Profile = { name: string; description: string; avatar: string }
 type Channel = Profile & { id: string; revision: number }
 type Template = { id: string; name: string; channel: string; layout: Layout }
+type Publisher =
+  | { status: 'unconfigured' }
+  | {
+      id: string
+      status: 'pending' | 'ready'
+      host: string
+      port: number
+      tls: boolean
+      virtualHost: string
+      username: string
+      exchange: string
+      routingKey: string
+    }
 type Application = {
   id: string
   name: string
   enabled?: boolean
+  rabbitmq?: Publisher
   maintainers: Person[]
   channels: Channel[]
   templates: Template[]
+}
+
+function PublisherAccess({
+  publisher,
+  password,
+  issue,
+}: {
+  publisher: Publisher
+  password?: string
+  issue: () => void
+}) {
+  const [reveal, setReveal] = useState(false)
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    setCopied(false)
+    setReveal(false)
+  }, [password])
+  if (publisher.status === 'unconfigured')
+    return (
+      <>
+        <strong>RabbitMQ</strong>
+        <p>Set up a dedicated publisher for this existing application.</p>
+        <button onClick={issue}>Set up RabbitMQ</button>
+      </>
+    )
+  return (
+    <>
+      <div className="nt-line">
+        <strong>RabbitMQ</strong>
+        <small role="status">{publisher.status === 'ready' ? 'Ready' : 'Setting up…'}</small>
+      </div>
+      {publisher.status === 'pending' && (
+        <p>
+          Relay will retry automatically if the broker is unavailable. Wait for Ready before
+          publishing.
+        </p>
+      )}
+      {password && (
+        <>
+          <label>
+            Save this password now. It won’t be shown again.
+            <input
+              aria-label="RabbitMQ password"
+              type={reveal ? 'text' : 'password'}
+              readOnly
+              value={password}
+              onFocus={(e) => e.target.select()}
+            />
+          </label>
+          <div className="nt-line">
+            <button onClick={() => setReveal(!reveal)}>{reveal ? 'Hide' : 'Show'} password</button>
+            <button
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(password)
+                  setCopied(true)
+                } catch {
+                  setReveal(true)
+                }
+              }}
+            >
+              <Copy />
+              {copied ? 'Copied' : 'Copy password'}
+            </button>
+          </div>
+        </>
+      )}
+      <dl className="nt-publisher">
+        {Object.entries({
+          'Application ID': publisher.id,
+          Broker: (publisher.tls ? 'amqps://' : 'amqp://') + publisher.host + ':' + publisher.port,
+          'Virtual host': publisher.virtualHost,
+          Username: publisher.username,
+          Exchange: publisher.exchange,
+          'Routing key': publisher.routingKey,
+        }).map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <button onClick={issue}>
+        <KeyRound />
+        Rotate RabbitMQ password
+      </button>
+    </>
+  )
 }
 const starter: Layout = {
   rowGap: 6,
@@ -305,6 +407,7 @@ export function NotificationStudio({
   const [templateId, setTemplate] = useState<string>()
   const standard = templateId === undefined
   const [appName, setAppName] = useState('')
+  const [credential, setCredential] = useState<{ id: string; password: string }>()
   const [token, setToken] = useState('')
   const [tab, setTab] = useState('Profile')
   const [profile, setProfile] = useState<Profile>({ name: '', description: '', avatar: '' })
@@ -344,6 +447,7 @@ export function NotificationStudio({
   function choose(a?: Application) {
     if (!mayDiscard()) return
     setToken('')
+    setCredential(undefined)
     load(a, a?.channels[0])
   }
   function mayDiscard() {
@@ -372,24 +476,52 @@ export function NotificationStudio({
     })
   }
   useEffect(start, [])
-  async function configure(action: 'create' | 'issue' | 'revoke') {
+  useEffect(() => {
+    if (tab !== 'Access' || app?.rabbitmq?.status !== 'pending') return
+    let active = true
+    const timer = setInterval(async () => {
+      try {
+        const items = await call<Application[]>('notification-studio')
+        const updated = items.find((a) => a.id === appId)
+        if (active && updated?.rabbitmq?.status === 'ready')
+          setApps((current) => current?.map((a) => (a.id === appId ? updated : a)))
+      } catch {
+        // A transient failure will be retried on the next refresh.
+      }
+    }, 3000)
+    return () => {
+      active = false
+      clearInterval(timer)
+    }
+  }, [tab, appId, app?.rabbitmq?.status, credential])
+  async function configure(action: 'create' | 'issue' | 'revoke' | 'issue-rabbit') {
+    if (
+      action === 'issue-rabbit' &&
+      app?.rabbitmq?.status !== 'unconfigured' &&
+      !confirm(
+        'Rotate the password and disconnect existing RabbitMQ publishers for this application?',
+      )
+    )
+      return
     if (
       (action === 'revoke' || (action === 'issue' && app?.enabled)) &&
       !confirm('The current token will stop working immediately. Continue?')
     )
       return
     await run(async () => {
-      const result = await call<{ id: string; token: string }>('notification-studio/application', {
-        appId,
-        action,
-        ...(action === 'create' ? { name: appName } : {}),
-      })
-      setToken(result.token)
+      const result = await call<{ id: string; token: string; rabbitPassword?: string }>(
+        'notification-studio/application',
+        action === 'create' ? { action, name: appName } : { action, appId },
+      )
+      if (action !== 'issue-rabbit') setToken(result.token)
+      if (result.rabbitPassword) setCredential({ id: result.id, password: result.rabbitPassword })
       const items = await reload()
       if (action === 'create') {
         load(items.find((a) => a.id === result.id))
         setAppName('')
-      } else setNotice(action === 'issue' ? 'Token issued' : 'Token revoked')
+        if (result.rabbitPassword) setTab('Access')
+      } else if (action !== 'issue-rabbit')
+        setNotice(action === 'issue' ? 'Token issued' : 'Token revoked')
     })
   }
   async function updateTeam(action: 'add-maintainer' | 'remove-maintainer', handle: string) {
@@ -420,7 +552,10 @@ export function NotificationStudio({
         setLayout(template.layout)
       }
       if (latest?.id === appId && ['Maintainers', 'Access'].includes(tab)) setTab(tab)
-      if (latest?.id !== appId) setToken('')
+      if (latest?.id !== appId) {
+        setToken('')
+        setCredential(undefined)
+      }
       setNotice('Loaded latest changes')
     })
   }
@@ -595,10 +730,7 @@ export function NotificationStudio({
                   onChange={(e) => setAppName(e.target.value)}
                 />
               </label>
-              <p>
-                Your application can send notifications to any active Relay username through the
-                API.
-              </p>
+              <p>Relay generates a permanent application ID from the name and a unique number.</p>
               <button
                 className="nt-primary"
                 disabled={!appName.trim()}
@@ -611,7 +743,20 @@ export function NotificationStudio({
           )}
           {app && reviewer && (
             <>
-              <strong>API token</strong>
+              {app.rabbitmq && (
+                <PublisherAccess
+                  key={app.id}
+                  publisher={app.rabbitmq}
+                  password={credential?.id === app.id ? credential.password : undefined}
+                  issue={() => configure('issue-rabbit')}
+                />
+              )}
+              {!app.rabbitmq && (
+                <p>
+                  Application ID <code>{app.id}</code>
+                </p>
+              )}
+              <strong>HTTP API token</strong>
               <p>
                 This server-side token can manage channels and send notifications to any active
                 Relay user.

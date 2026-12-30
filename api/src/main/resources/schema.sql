@@ -140,9 +140,18 @@ create table if not exists trail (
 );
 create index if not exists audit_time on trail(at_ms);
 
+create sequence if not exists notification_app_seq start with 1;
 create table if not exists notification_apps (
   id varchar(36) primary key, name text not null, token_hash varchar(64) unique
 );
+-- The encrypted one-time password is cleared once the broker accepts the configuration.
+create table if not exists notification_publishers (
+  app varchar(36) primary key references notification_apps on delete cascade,
+  id varchar(36) not null unique,
+  secret text,
+  retry_at bigint
+);
+create index if not exists notification_publisher_due on notification_publishers(retry_at);
 create table if not exists notification_maintainers (
   app varchar(36) references notification_apps on delete cascade,
   handle varchar(30) references accounts on delete cascade,

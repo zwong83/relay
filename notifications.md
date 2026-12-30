@@ -1,6 +1,9 @@
 # Relay notifications
 
-Open **Account settings → Notification studio** with a reviewer account. Create an application by name and issue a token under **Access**. Copy the token to the publishing server's secret store. Relay stores its hash and never returns the token again. Rotate it to replace it immediately or revoke it to stop API access.
+Open **Account settings → Notification studio** with a reviewer account and create an application by name. Relay assigns a permanent ID such as `hr-system-0000sg`. Applications with the same name get distinct IDs. Choose how to publish under **Access**.
+
+- For [asynchronous RabbitMQ publishing](rabbitmq.md), save the one-time publisher password. Relay provisions the exchange, binding and permissions automatically. When **Access** shows **Ready**, use the displayed connection details from any AMQP client. For older applications select **Set up RabbitMQ** once.
+- For synchronous HTTP, issue a token. Copy it to the publishing server's secret store. Relay stores its hash and never returns the token again. Rotate it to replace it immediately or revoke it to stop HTTP access. Broker permissions are managed independently.
 
 Choose **Standard card**, fill in the channel profile, and select **Save channel**. In **API JSON**, use **Copy JSON** for a sample request with your channel ID, or create the channel through `POST /api/v1/channels` and use the returned `id`. Each recipient gets a read-only conversation when the first message arrives. The channel profile is shared across deliveries.
 

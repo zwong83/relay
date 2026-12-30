@@ -1051,7 +1051,16 @@ test('Notification studio publishes read-only cards through the application API'
   const studio = page.getByRole('dialog')
   await expect(studio.getByLabel('Recipient usernames')).toHaveCount(0)
   await studio.getByLabel('Application name').fill('Build bot')
+  await expect(studio.getByLabel(/Application ID/i)).toHaveCount(0)
   await studio.getByText('Create application', { exact: true }).click()
+  if (process.env.RELAY_TEST_RABBITMQ === 'yes') {
+    await expect(studio.getByLabel('RabbitMQ password')).toHaveAttribute('type', 'password')
+    const id = await studio.getByRole('combobox', { name: 'Application', exact: true }).inputValue()
+    expect(id).toMatch(/^build-bot-[0-9a-z]{6,}$/)
+    await expect(studio.getByText('relay.notifications.v1.' + id)).toBeVisible()
+    await expect(studio.getByText('relay-pub-' + id)).toBeVisible()
+    await expect(studio.getByText('Ready', { exact: true })).toBeVisible({ timeout: 15000 })
+  }
   await studio.getByRole('button', { name: 'Profile', exact: true }).click()
   await studio.getByLabel('Channel name').fill('Builds')
   await studio.getByLabel('Description').fill('Deployment updates')

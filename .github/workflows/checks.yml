@@ -7,6 +7,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
+      rabbitmq:
+        image: rabbitmq:4.2-management
+        env:
+          RABBITMQ_DEFAULT_USER: relay-it
+          RABBITMQ_DEFAULT_PASS: isolated-ci-only
+          RABBITMQ_DEFAULT_VHOST: relay
+        ports:
+          - 4326:5672
+          - 14326:15672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q check_port_connectivity"
+          --health-interval 5s --health-timeout 5s --health-retries 15
       postgres:
         image: postgres:16-bookworm
         env:
@@ -33,6 +45,8 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: mvn -ntp -B -f api/pom.xml package
+        env:
+          RELAY_TEST_RABBITMQ: 'yes'
       - name: Test Java SDK and outbox against the packaged API and H2
         run: mvn -ntp -B -f sdk/java/pom.xml -Drelay.api.jar=../../api/target/relay-api-0.1.0-SNAPSHOT.jar verify
       - name: Test JDBC outbox with PostgreSQL
@@ -47,4 +61,5 @@ jobs:
         working-directory: web
         env:
           RELAY_TEST_POSTGRES: 'yes'
+          RELAY_TEST_RABBITMQ: 'yes'
           SPRING_DATASOURCE_PASSWORD: isolated-ci-only

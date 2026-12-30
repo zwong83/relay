@@ -383,6 +383,23 @@ dialog.nt-studio {
   font-size: 17px;
   margin-top: 10px;
 }
+.nt-publisher {
+  margin: 4px 0;
+  font-size: 13px;
+}
+.nt-publisher > div {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 8px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--edge);
+}
+.nt-publisher dd {
+  margin: 0;
+  font-family: monospace;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
 .nt-inspector {
   border-left: 1px solid var(--edge);
 }

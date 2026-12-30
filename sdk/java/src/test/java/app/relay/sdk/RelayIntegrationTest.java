@@ -48,6 +48,7 @@ insert into accounts(handle,display_name,created) values ('alex','Alex',1),('may
             .redirectErrorStream(true)
             .redirectOutput(log.toFile());
     server.environment().put("RELAY_CONTENT_KEY", UUID.randomUUID().toString());
+    server.environment().put("RELAY_RABBITMQ_ENABLED", "false");
     var process = server.start();
     try {
       var url = awaitServer(process, log);

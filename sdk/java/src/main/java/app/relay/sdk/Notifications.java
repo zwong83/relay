@@ -9,12 +9,25 @@ import java.util.*;
 
 public final class Notifications {
   private final RelayHttp http;
+  private final RelayRabbit rabbit;
 
-  Notifications(RelayHttp http) {
+  Notifications(RelayHttp http, RelayRabbit rabbit) {
     this.http = http;
+    this.rabbit = rabbit;
   }
 
-  /** Returns only after Relay has responded. Check skipped() for partial batch results. */
+  RelayHttp requireHttp() {
+    if (http == null)
+      throw new IllegalStateException("Configure baseUrl and token for this HTTP operation.");
+    return http;
+  }
+
+  /** Stable outbox routing key, independent of credentials. */
+  public String destination() {
+    return rabbit == null ? "http" : rabbit.exchange();
+  }
+
+  /** Waits for an HTTP result or for RabbitMQ to confirm routing. */
   public NotificationResult send(Notification message) {
     return send(message, true);
   }
@@ -25,6 +38,7 @@ public final class Notifications {
   }
 
   private NotificationResult send(Notification message, boolean retryable) {
+    if (rabbit != null) return rabbit.publish(message.body, retryable);
     var body = http.request("POST", "notifications", message.body, retryable);
     if (message.recipient != null) {
       return new NotificationResult(
@@ -52,13 +66,13 @@ public final class Notifications {
 
   /** Resolve a standard card or custom layout without publishing it. */
   public Map<String, Object> preview(Notification message) {
-    var body = http.request("POST", "templates/preview", message.body, false);
+    var body = requireHttp().request("POST", "templates/preview", message.body, false);
     return RelayJson.MAPPER.convertValue(body, new TypeReference<>() {});
   }
 
   public Receipt receipt(long id) {
     if (id <= 0) throw new IllegalArgumentException("Use a positive delivery ID.");
-    var row = http.request("GET", "notifications/" + id, null, true);
+    var row = requireHttp().request("GET", "notifications/" + id, null, true);
     if (number(row, "id") != id) throw malformed();
     return new Receipt(
         id,

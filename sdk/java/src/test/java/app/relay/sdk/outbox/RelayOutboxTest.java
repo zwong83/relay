@@ -4,6 +4,7 @@ import static app.relay.sdk.outbox.OutboxEntry.State.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import app.relay.sdk.*;
+import com.rabbitmq.client.ConnectionFactory;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -15,6 +16,7 @@ import java.util.concurrent.*;
 import javax.sql.DataSource;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.postgresql.ds.PGSimpleDataSource;
 
@@ -119,6 +121,138 @@ class RelayOutboxTest {
 
   private OutboxEntry entry(String id) throws SQLException {
     return outbox.find(id).orElseThrow();
+  }
+
+  @Test
+  void httpAndAmqpWorkersNeverClaimEachOthersJobs() throws Exception {
+    String uri = "amqp://publisher:private@127.0.0.1:1/relay";
+    try (var rabbit =
+            RelayClient.builder()
+                .rabbitMq(uri, "relay.notifications.v1.builds")
+                .outbox(db, scope)
+                .build();
+        var other =
+            RelayClient.builder()
+                .rabbitMq(uri, "relay.notifications.v1.other")
+                .outbox(db, scope)
+                .build()) {
+      var queue = rabbit.outbox();
+      outbox.enqueue(message("http"));
+      assertFalse(queue.processNext());
+      assertTrue(queue.find("http").isEmpty());
+      assertTrue(queue.enqueue(message("broker")));
+      assertFalse(queue.enqueue(message("broker")));
+      assertThrows(SQLException.class, () -> outbox.enqueue(message("broker")));
+      assertFalse(other.outbox().processNext());
+      assertTrue(outbox.processNext());
+      assertFalse(outbox.processNext());
+      assertTrue(queue.processNext());
+      var job = queue.find("broker").orElseThrow();
+      assertEquals(RETRY_WAIT, job.state());
+      assertEquals(1, job.attempts());
+      assertTrue(job.availableAt().isAfter(job.updatedAt()));
+      assertFalse(job.lastError().contains("private"));
+      assertTrue(outbox.list(RETRY_WAIT, 10).isEmpty());
+      assertFalse(entry("http").result().brokerConfirmed());
+      assertEquals(List.of(message("http").toJson()), requests);
+    }
+  }
+
+  @Test
+  void migratesLegacyHttpRowsAndReadsOldReceipts() throws Exception {
+    // Use a dedicated database so the simulated pre-upgrade schema never affects other workers.
+    var old = new JdbcDataSource();
+    old.setURL("jdbc:h2:mem:legacy-" + scope + ";DB_CLOSE_DELAY=-1");
+    var legacy = new RelayOutbox(old, scope, client);
+    legacy.initializeSchema();
+    legacy.enqueue(message("sent"));
+    legacy.processNext();
+    legacy.enqueue(message("pending"));
+    try (var connection = old.getConnection();
+        var statement = connection.createStatement()) {
+      statement.execute("alter table relay_notification_outbox drop column destination");
+      statement.executeUpdate(
+          """
+          update relay_notification_outbox set result_json=
+          '{"delivered":[{"recipientId":"alex","id":7,"sent":1000}],"skipped":[]}'
+          where event_id='sent'
+          """);
+    }
+    legacy.initializeSchema();
+    legacy.initializeSchema();
+    var result = legacy.find("sent").orElseThrow().result();
+    assertFalse(result.brokerConfirmed());
+    assertEquals(7, result.delivered().get(0).id());
+    assertTrue(legacy.processNext());
+    assertEquals(SENT, legacy.find("pending").orElseThrow().state());
+  }
+
+  @Test
+  @EnabledIfEnvironmentVariable(named = "RELAY_TEST_RABBITMQ", matches = "yes")
+  void tracksReturnsNacksAndRecoveryOnARealBroker() throws Exception {
+    String url = "amqp://relay-it:isolated-ci-only@127.0.0.1:4326/relay";
+    String exchange = "relay.notifications.v1.test-" + scope.substring(0, 8);
+    var factory = new ConnectionFactory();
+    factory.setUri(url);
+    try (var admin = factory.newConnection();
+        var channel = admin.createChannel();
+        var rabbit = RelayClient.builder().rabbitMq(url, exchange).build();
+        var queue = new RelayOutbox(db, scope, rabbit, Duration.ofMinutes(2), clock)) {
+      channel.exchangeDeclare(exchange, "direct", false, true, null);
+      var name =
+          channel
+              .queueDeclare(
+                  "", false, true, true, Map.of("x-max-length", 1, "x-overflow", "reject-publish"))
+              .getQueue();
+      var event = message("one");
+      queue.enqueue(event);
+      assertTrue(queue.processNext());
+      var failed = queue.find("one").orElseThrow();
+      assertEquals(FAILED, failed.state());
+      assertTrue(failed.lastError().contains("7204"));
+      assertFalse(outbox.retry("one"));
+      channel.queueBind(name, exchange, "publish");
+      assertTrue(queue.retry("one"));
+      assertTrue(queue.processNext());
+      var result = queue.find("one").orElseThrow();
+      assertEquals(PUBLISHED, result.state());
+      assertTrue(result.result().brokerConfirmed());
+      assertTrue(result.result().delivered().isEmpty());
+      assertTrue(result.result().skipped().isEmpty());
+      assertFalse(queue.retry("one"));
+      var second = message("two");
+      queue.enqueue(second);
+      assertTrue(queue.processNext());
+      var retry = queue.find("two").orElseThrow();
+      assertEquals(RETRY_WAIT, retry.state());
+      assertTrue(retry.lastError().contains("7203"));
+      assertEquals(1, retry.attempts());
+      assertFalse(queue.processNext());
+      var first = channel.basicGet(name, true);
+      assertEquals("application/json", first.getProps().getContentType());
+      assertEquals(2, first.getProps().getDeliveryMode());
+      assertEquals("publish", first.getEnvelope().getRoutingKey());
+      assertEquals(event.toJson(), new String(first.getBody(), StandardCharsets.UTF_8));
+      clock.advance(10);
+      try (var restarted = new RelayOutbox(db, scope, rabbit, Duration.ofMinutes(2), clock)) {
+        assertTrue(restarted.processNext());
+        assertEquals(PUBLISHED, restarted.find("two").orElseThrow().state());
+        assertEquals(
+            second.toJson(),
+            new String(channel.basicGet(name, true).getBody(), StandardCharsets.UTF_8));
+        assertEquals(2, restarted.list(PUBLISHED, 10).size());
+      }
+      channel.exchangeDelete(exchange);
+      var missing = assertThrows(RelayException.class, () -> rabbit.notifications().send(event));
+      assertEquals(RelayException.BrokerFailure.EXCHANGE, missing.brokerFailure().orElseThrow());
+      // The broker closed the publishing channel. Reuse the same SDK client after repair.
+      channel.exchangeDeclare(exchange, "direct", false, true, null);
+      channel.queueBind(name, exchange, "publish");
+      assertTrue(rabbit.notifications().sendOnce(event).brokerConfirmed());
+      assertEquals(
+          event.toJson(),
+          new String(channel.basicGet(name, true).getBody(), StandardCharsets.UTF_8));
+    }
   }
 
   @Test
@@ -293,7 +427,7 @@ class RelayOutboxTest {
   @Test
   void reclaimsCrashedWorkersAndIgnoresStaleCompletions() throws Exception {
     outbox.enqueue(message("event"));
-    var store = new JdbcStore(db, scope);
+    var store = new JdbcStore(db, scope, "http");
     var abandoned = store.claim(clock.millis(), 30000);
     assertFalse(outbox.processNext());
     clock.advance(31);

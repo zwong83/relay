@@ -24,6 +24,8 @@ public record OutboxEntry(
     SENT,
     PARTIAL,
     SKIPPED,
-    FAILED
+    FAILED,
+    /** RabbitMQ confirmed routing. Relay has not reported a delivery outcome. */
+    PUBLISHED
   }
 }

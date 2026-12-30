@@ -16,12 +16,14 @@ final class JdbcStore {
   private static final ObjectMapper JSON = new ObjectMapper();
   private final DataSource database;
   private final String application;
+  private final String destination;
 
-  JdbcStore(DataSource database, String application) {
+  JdbcStore(DataSource database, String application, String destination) {
     this.database = Objects.requireNonNull(database);
     if (application == null || application.isBlank() || application.length() > 128)
       throw new IllegalArgumentException("Use a stable application name of 1 to 128 characters.");
     this.application = application;
+    this.destination = destination;
   }
 
   @FunctionalInterface
@@ -79,8 +81,8 @@ final class JdbcStore {
         c.prepareStatement(
             """
             insert into relay_notification_outbox
-              (application_id,event_id,payload,state,created_at,updated_at,available_at)
-            values(?,?,?,'PENDING',?,?,?)
+              (application_id,event_id,payload,state,created_at,updated_at,available_at,destination)
+            values(?,?,?,'PENDING',?,?,?,?)
             """)) {
       insert.setString(1, application);
       insert.setString(2, message.eventId());
@@ -88,6 +90,7 @@ final class JdbcStore {
       insert.setLong(4, now);
       insert.setLong(5, now);
       insert.setLong(6, now);
+      insert.setString(7, destination);
       insert.executeUpdate();
       c.releaseSavepoint(point);
       return true;
@@ -98,9 +101,10 @@ final class JdbcStore {
       try (var check =
           c.prepareStatement(
               "select payload from relay_notification_outbox where application_id=? and"
-                  + " event_id=?")) {
+                  + " event_id=? and destination=?")) {
         check.setString(1, application);
         check.setString(2, message.eventId());
+        check.setString(3, destination);
         try (var row = check.executeQuery()) {
           if (row.next() && message.toJson().equals(row.getString(1))) return false;
           throw e;
@@ -113,10 +117,10 @@ final class JdbcStore {
 
   private static final String NEXT_JOB =
       """
-      select event_id,payload,cycle_attempts,retry_until from relay_notification_outbox
-      where application_id=? and available_at<=? and state in ('PENDING','RETRY_WAIT','IN_FLIGHT')
-      order by available_at,event_id limit 1 for update skip locked
-      """;
+select event_id,payload,cycle_attempts,retry_until from relay_notification_outbox
+where application_id=? and destination=? and available_at<=? and state in ('PENDING','RETRY_WAIT','IN_FLIGHT')
+order by available_at,event_id limit 1 for update skip locked
+""";
 
   private static final String CLAIM =
       """
@@ -143,7 +147,8 @@ final class JdbcStore {
         c -> {
           try (var query = c.prepareStatement(NEXT_JOB)) {
             query.setString(1, application);
-            query.setLong(2, now);
+            query.setString(2, destination);
+            query.setLong(3, now);
             try (var row = query.executeQuery()) {
               if (!row.next()) return null;
               String event = row.getString("event_id");
@@ -169,10 +174,10 @@ final class JdbcStore {
   }
 
   void complete(Job job, NotificationResult result, long now) throws SQLException {
-    State state =
-        result.skipped().isEmpty()
-            ? State.SENT
-            : result.delivered().isEmpty() ? State.SKIPPED : State.PARTIAL;
+    State state;
+    if (result.brokerConfirmed()) state = State.PUBLISHED;
+    else if (result.skipped().isEmpty()) state = State.SENT;
+    else state = result.delivered().isEmpty() ? State.SKIPPED : State.PARTIAL;
     transaction(
         c -> {
           try (var update = c.prepareStatement(COMPLETE)) {
@@ -219,12 +224,13 @@ final class JdbcStore {
                   """
                   update relay_notification_outbox set state='PENDING',cycle_attempts=0,
                   retry_until=null,available_at=?,updated_at=?
-                  where application_id=? and event_id=? and state='FAILED'
+                  where application_id=? and event_id=? and destination=? and state='FAILED'
                   """)) {
             update.setLong(1, now);
             update.setLong(2, now);
             update.setString(3, application);
             update.setString(4, event);
+            update.setString(5, destination);
             return update.executeUpdate() == 1;
           }
         });
@@ -234,14 +240,15 @@ final class JdbcStore {
       """
       select event_id,state,attempts,cycle_attempts,created_at,updated_at,available_at,retry_until,
              last_failure_at,last_status,last_error,result_json
-      from relay_notification_outbox where application_id=?
+      from relay_notification_outbox where application_id=? and destination=?
       """;
 
   Optional<OutboxEntry> find(String event) throws SQLException {
     try (var c = database.getConnection();
         var query = c.prepareStatement(ENTRIES + " and event_id=?")) {
       query.setString(1, application);
-      query.setString(2, event);
+      query.setString(2, destination);
+      query.setString(3, event);
       try (var rows = query.executeQuery()) {
         return rows.next() ? Optional.of(entry(rows)) : Optional.empty();
       }
@@ -255,8 +262,9 @@ final class JdbcStore {
             c.prepareStatement(
                 ENTRIES + " and state=? order by updated_at desc,event_id limit ?")) {
       query.setString(1, application);
-      query.setString(2, state.name());
-      query.setInt(3, limit);
+      query.setString(2, destination);
+      query.setString(3, state.name());
+      query.setInt(4, limit);
       try (var rows = query.executeQuery()) {
         var result = new ArrayList<OutboxEntry>();
         while (rows.next()) result.add(entry(rows));

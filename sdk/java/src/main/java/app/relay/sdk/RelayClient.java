@@ -10,14 +10,23 @@ import javax.sql.DataSource;
 /** Thread-safe client. Build one per Relay application and reuse it. */
 public final class RelayClient implements AutoCloseable {
   private final RelayHttp http;
+  private final RelayRabbit rabbit;
   private final Notifications notifications;
   private final RelayOutbox outbox;
   private final Channels channels = new Channels();
   private final Templates templates = new Templates();
 
   private RelayClient(Builder b) {
-    http = new RelayHttp(b.baseUrl, b.token, b.connectTimeout, b.requestTimeout, b.maxRetries);
-    notifications = new Notifications(http);
+    http =
+        b.brokerUrl == null || b.baseUrl != null || b.token != null
+            ? new RelayHttp(b.baseUrl, b.token, b.connectTimeout, b.requestTimeout, b.maxRetries)
+            : null;
+    rabbit =
+        b.brokerUrl == null
+            ? null
+            : new RelayRabbit(
+                b.brokerUrl, b.exchange, b.connectTimeout, b.requestTimeout, b.maxRetries);
+    notifications = new Notifications(http, rabbit);
     outbox = b.database == null ? null : new RelayOutbox(b.database, b.application, this, b.lease);
   }
 
@@ -38,22 +47,27 @@ public final class RelayClient implements AutoCloseable {
     return outbox;
   }
 
-  /** Stops the optional worker. The application owns its data source. */
+  /**
+   * Stops the optional worker and closes the RabbitMQ publisher. The caller owns its data source.
+   */
   @Override
   public void close() {
     if (outbox != null) outbox.close();
+    if (rabbit != null) rabbit.close();
   }
 
   public Channels channels() {
+    notifications.requireHttp();
     return channels;
   }
 
   public Templates templates() {
+    notifications.requireHttp();
     return templates;
   }
 
   public static final class Builder {
-    private String baseUrl, token;
+    private String baseUrl, token, brokerUrl, exchange;
     private Duration connectTimeout = Duration.ofSeconds(5);
     private Duration requestTimeout = Duration.ofSeconds(15);
     private int maxRetries = 2;
@@ -62,6 +76,16 @@ public final class RelayClient implements AutoCloseable {
     private Duration lease;
 
     private Builder() {}
+
+    /**
+     * Publish notifications via RabbitMQ using the publisher URI and exchange from Studio. Optional
+     * baseUrl and token settings enable HTTP administration, previews and receipts.
+     */
+    public Builder rabbitMq(String brokerUrl, String exchange) {
+      this.brokerUrl = Notification.requireText(brokerUrl, "brokerUrl");
+      this.exchange = Notification.requireText(exchange, "exchange");
+      return this;
+    }
 
     /** The deployment root, such as https://relay.example.com. */
     public Builder baseUrl(String url) {
@@ -96,7 +120,7 @@ public final class RelayClient implements AutoCloseable {
       return outbox(database, application, Duration.ofMinutes(2));
     }
 
-    /** Use a lease longer than the HTTP timeout plus database write time. */
+    /** Use a lease longer than a transport attempt plus database write time. */
     public Builder outbox(DataSource database, String application, Duration lease) {
       this.database = Objects.requireNonNull(database, "database");
       this.application = application;

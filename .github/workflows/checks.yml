@@ -47,13 +47,16 @@ jobs:
       - run: mvn -ntp -B -f api/pom.xml package
         env:
           RELAY_TEST_RABBITMQ: 'yes'
-      - name: Test Java SDK and outbox against the packaged API and H2
+      - name: Test Java SDK HTTP and RabbitMQ transports with the packaged API and H2
         run: mvn -ntp -B -f sdk/java/pom.xml -Drelay.api.jar=../../api/target/relay-api-0.1.0-SNAPSHOT.jar verify
+        env:
+          RELAY_TEST_RABBITMQ: 'yes'
       - name: Test JDBC outbox with PostgreSQL
         run: mvn -ntp -B -f sdk/java/pom.xml -Dtest=RelayOutboxTest test
         env:
           RELAY_OUTBOX_TEST_URL: jdbc:postgresql://127.0.0.1:4323/relay_test
           RELAY_OUTBOX_TEST_PASSWORD: isolated-ci-only
+          RELAY_TEST_RABBITMQ: 'yes'
       - run: npm ci && npm run build
         working-directory: web
       - run: docker build -t relay-events realtime && docker run -d -p 127.0.0.1:4312:4312 relay-events

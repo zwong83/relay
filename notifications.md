@@ -22,7 +22,7 @@ If someone else saves a change to the same channel while you are editing, the st
 
 ## Send a message
 
-For Java 17 and later, use [`relay-java`](sdk/java/README.md). Call `relay.notifications().send(message)` for an immediate result or enable the [optional outbox](sdk/java/README.md#optional-outbox) and call `relay.outbox().enqueue(message)` for durable background delivery.
+For Java 17 and later, use [`relay-java`](sdk/java/README.md). With HTTP, `relay.notifications().send(message)` returns delivery results. With [RabbitMQ](sdk/java/README.md#publish-through-rabbitmq), it waits for broker confirmation and Relay processes the message asynchronously. Both transports support `relay.outbox().enqueue(message)` through the [optional outbox](sdk/java/README.md#optional-outbox).
 
 Use your deployment URL with HTTPS outside local development. The following example uses Bash with `RELAY_TOKEN` set in the environment. Substitute an existing channel ID and an active Relay username.
 

@@ -42,7 +42,7 @@ The API encrypts message bodies, notification layouts and delivery snapshots, at
 
 [RabbitMQ](rabbitmq.md) is enabled by default for asynchronous publishing from any AMQP 0-9-1 client. Creating an application in Notification studio automatically provisions a dedicated exchange, binding and write-only account. HTTP remains available for synchronous delivery. Both paths use the same notification JSON, recipient rules and event IDs.
 
-Use the [Relay Java SDK](sdk/java/README.md) for synchronous delivery or enable its [optional JDBC outbox](sdk/java/README.md#optional-outbox) for durable retries, failure tracking and manual retry. Both modes use the same `app.relay:relay-java` dependency and HTTP API.
+The [Relay Java SDK](sdk/java/README.md) supports HTTP for synchronous receipts and [RabbitMQ](sdk/java/README.md#publish-through-rabbitmq) for asynchronous delivery. Both transports support the [optional JDBC outbox](sdk/java/README.md#optional-outbox) for durable retries, failure tracking and manual retry in the same `app.relay:relay-java` dependency.
 
 As a reviewer, open **Account settings → Notification studio** and enter an application name. Relay generates a permanent ID such as `release-monitor-000001` using the name and a shared Base36 sequence. Under **Access**, save the one-time RabbitMQ password and wait for **Ready**. Issue a separate token here if using HTTP. Keep **Standard card** selected, set the channel picture, name and description in **Profile**, then select **Save channel**. **API JSON** shows the card and a sample request with the generated channel ID.
 

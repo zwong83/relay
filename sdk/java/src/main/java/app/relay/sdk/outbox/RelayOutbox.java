@@ -33,8 +33,8 @@ public final class RelayOutbox implements AutoCloseable {
 
   RelayOutbox(
       DataSource database, String application, RelayClient client, Duration lease, Clock clock) {
-    store = new JdbcStore(database, application);
     notifications = client.notifications();
+    store = new JdbcStore(database, application, notifications.destination());
     this.clock = clock;
     leaseMillis = lease.toMillis();
     if (leaseMillis < 1 || leaseMillis > Duration.ofHours(24).toMillis())
@@ -115,6 +115,11 @@ public final class RelayOutbox implements AutoCloseable {
           case 409 -> "Validation, recipient or event conflict";
           default -> "HTTP " + status;
         };
+    var broker = error.brokerFailure().orElse(null);
+    if (broker != null) {
+      transientFailure = broker.retryable();
+      reason = broker.code() + " " + broker.message();
+    }
     Long next = null;
     if (transientFailure) {
       long delay = DELAYS_SECONDS[Math.min(job.cycleAttempts() - 1, DELAYS_SECONDS.length - 1)];

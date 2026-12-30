@@ -16,7 +16,21 @@ public interface NotificationRepository {
 
   void touchChannel(String id);
 
-  void createApp(String id, String name);
+  long nextApplicationNumber();
+
+  int createApp(String id, String name);
+
+  int createPublisher(String app, String id, String secret);
+
+  int rotatePublisher(String app, String secret);
+
+  String appName(String app);
+
+  String lockPublisherApp(String publisher);
+
+  Map<String, Object> pendingPublisher(long now);
+
+  void finishPublisher(String id, Long retryAt);
 
   String lockApp(String id);
 

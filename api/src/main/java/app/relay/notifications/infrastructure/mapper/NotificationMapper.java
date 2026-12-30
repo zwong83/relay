@@ -28,7 +28,29 @@ public interface NotificationMapper extends NotificationRepository {
   void touchChannel(@Param("id") String id);
 
   @Override
-  void createApp(@Param("id") String id, @Param("name") String name);
+  long nextApplicationNumber();
+
+  @Override
+  int createApp(@Param("id") String id, @Param("name") String name);
+
+  @Override
+  int createPublisher(
+      @Param("app") String app, @Param("id") String id, @Param("secret") String secret);
+
+  @Override
+  int rotatePublisher(@Param("app") String app, @Param("secret") String secret);
+
+  @Override
+  String appName(@Param("app") String app);
+
+  @Override
+  String lockPublisherApp(@Param("publisher") String publisher);
+
+  @Override
+  Map<String, Object> pendingPublisher(@Param("now") long now);
+
+  @Override
+  void finishPublisher(@Param("id") String id, @Param("retryAt") Long retryAt);
 
   @Override
   String lockApp(@Param("id") String id);

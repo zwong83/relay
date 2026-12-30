@@ -1,4 +1,21 @@
 services:
+  rabbitmq:
+    image: rabbitmq:4.2-management
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_VHOST: relay
+      RABBITMQ_DEFAULT_USER: relay
+      RABBITMQ_DEFAULT_PASS: ${RELAY_RABBITMQ_PASSWORD:?Set RELAY_RABBITMQ_PASSWORD in .env or run start.ps1}
+    ports:
+      - "127.0.0.1:4316:5672"
+      - "127.0.0.1:4317:15672"
+    volumes:
+      - relay-rabbitmq:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
   realtime:
     build: ./realtime
     ports:
@@ -33,6 +50,13 @@ services:
       RELAY_HOLIDAYS: ${RELAY_HOLIDAYS:-}
       SPRING_MAIL_HOST: mailbox
       SPRING_MAIL_PORT: 1025
+      RELAY_RABBITMQ_ENABLED: ${RELAY_RABBITMQ_ENABLED:-true}
+      RELAY_RABBITMQ_MANAGEMENT_URL: http://rabbitmq:15672
+      RELAY_RABBITMQ_PUBLIC_HOST: 127.0.0.1
+      RELAY_RABBITMQ_PUBLIC_PORT: 4316
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+      SPRING_RABBITMQ_PASSWORD: ${RELAY_RABBITMQ_PASSWORD}
     depends_on:
       database:
         condition: service_healthy
@@ -51,3 +75,4 @@ services:
       - api
 volumes:
   relay-db:
+  relay-rabbitmq:

@@ -19,6 +19,8 @@ If someone else saves a change to the same channel while you are editing, the st
 
 ## Send a message
 
+For Java 17 and later, use [`relay-java`](sdk/java/README.md). Call `relay.notifications().send(message)` for an immediate result or enable the [optional outbox](sdk/java/README.md#optional-outbox) and call `relay.outbox().enqueue(message)` for durable background delivery.
+
 Use your deployment URL with HTTPS outside local development. The following example uses Bash with `RELAY_TOKEN` set in the environment. Substitute an existing channel ID and an active Relay username.
 
 Set `recipientId` to one exact username without the `@` prefix. Each message goes only to that person. Unknown, suspended, pending-deletion and deleted accounts cannot receive new messages. Receiving a message gives no access to Notification studio.

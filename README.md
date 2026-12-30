@@ -40,6 +40,8 @@ The API encrypts message bodies, notification layouts and delivery snapshots, at
 
 ### App notifications
 
+Use the [Relay Java SDK](sdk/java/README.md) for synchronous delivery or enable its [optional JDBC outbox](sdk/java/README.md#optional-outbox) for durable retries, failure tracking and manual retry. Both modes use the same `app.relay:relay-java` dependency and HTTP API.
+
 As a reviewer, open **Account settings → Notification studio**. Create an application by name. Keep **Standard card** selected, set the channel picture, name and description in **Profile**, then select **Save channel**. **API JSON** shows the card and a sample request with the generated channel ID. Issue a server token in **Access**.
 
 To share an application, select **Maintainers**, enter an existing Relay username and choose **Add maintainer**. Maintainers can create and edit the application's channels and templates. Reviewers manage the team and API tokens.
@@ -195,6 +197,12 @@ Build the API and run its Spring Boot/MockMvc tests against an in-memory H2 data
 
 ```sh
 mvn -f api/pom.xml package
+```
+
+Run the Java SDK tests against the packaged API and the outbox tests against H2.
+
+```sh
+mvn -f sdk/java/pom.xml -Drelay.api.jar=../../api/target/relay-api-0.1.0-SNAPSHOT.jar verify
 ```
 
 In `web/`, install dependencies and check TypeScript and the production asset build:
